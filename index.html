@@ -38,6 +38,20 @@ h2.cap{font-size:13px;font-weight:400;color:var(--sub);text-transform:none;margi
 .cellrow textarea{resize:none;min-height:66px}
 .cellrow input::placeholder,.cellrow textarea::placeholder{color:light-dark(rgba(60,60,67,.3),rgba(235,235,245,.3))}
 .cellrow input[type=date]{text-align:left;min-height:44px}
+.cellrow input[type=date]::-webkit-date-and-time-value{text-align:left}
+.cellrow input:focus-visible,.cellrow textarea:focus-visible{outline:2px solid var(--acc);outline-offset:-5px;border-radius:10px;padding-left:10px;margin-left:-6px}
+.capbar{display:flex;align-items:baseline;justify-content:space-between;margin:22px 16px 7px}
+.capbar h2.cap{margin:0}
+.capbar button{border:0;background:none;color:var(--acc);font:15px var(--sf);padding:4px 0;min-height:32px}
+.qrow{display:flex;align-items:center;min-height:52px;padding-left:16px;position:relative}
+.qrow+.qrow::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:.5px solid var(--sep)}
+.qrow>span{flex:none;width:4.6em;font-size:17px}
+.qchips{flex:1;display:flex;gap:8px;overflow-x:auto;padding:8px 16px 8px 4px;scrollbar-width:none}
+.qchips::-webkit-scrollbar{display:none}
+.qchips button{flex:none;border:0;background:var(--fill);color:var(--ink);border-radius:999px;padding:7px 14px;font:500 15px var(--sf);min-height:36px;white-space:nowrap}
+.qchips button[aria-pressed=true]{background:var(--acc);color:#fff}
+.qchips button i{font-style:normal;margin-left:6px;opacity:.7}
+.qchips em{font-style:normal;color:var(--sub);font-size:15px;padding:8px 0}
 .cellrow:focus-within>label{color:var(--acc)}
 .cellrow .seg{margin:7px 16px 7px 0}
 .seg{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--fill);border-radius:9px;padding:2px;gap:2px}
@@ -148,15 +162,20 @@ nav a.on{color:var(--acc)}
 </header>
 <main>
 <section data-v="board">
+  <div class="capbar"><h2 class="cap">빠른 선택</h2><button type="button" id="qEdit">편집</button></div>
+  <div class="group">
+    <div class="qrow"><span>현장명</span><div class="qchips" id="qSite"></div></div>
+    <div class="qrow"><span>공종</span><div class="qchips" id="qWork"></div></div>
+  </div>
   <h2 class="cap">보드 내용</h2>
   <div class="group">
     <div class="cellrow"><label for="bSite">현장명</label><input id="bSite" placeholder="구미 대광로제비앙"></div>
-    <div class="cellrow"><label for="bWork">공종</label><input id="bWork" list="works" placeholder="가설공사(비계)"></div>
+    <div class="cellrow"><label for="bWork">공종</label><input id="bWork" placeholder="가설공사(비계)"></div>
     <div class="cellrow"><label for="bLoc">위치</label><input id="bLoc" placeholder="105동 외부 3층"></div>
     <div class="cellrow top"><label for="bText">내용</label><textarea id="bText" placeholder="시스템비계 밑받침 하부 지반 침하"></textarea></div>
     <div class="cellrow"><label for="bDate">날짜</label><input id="bDate" type="date"></div>
   </div>
-  <p class="foot">비운 칸은 보드에 나오지 않습니다. 현장명·공종은 다음에도 남습니다.</p>
+  <p class="foot">비운 칸은 보드에 나오지 않습니다. 새로 적은 현장명·공종은 빠른 선택에 저장됩니다.</p>
   <button type="button" class="lawbtn" id="lawBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 0 0 6 0zM17 7l-3 7a3 3 0 0 0 6 0zM8 21h8"/></svg><span>내용으로 관련 법령 보기</span><em>참고용</em></button>
   <div id="lawBox" hidden>
     <h2 class="cap">관련 법령 (참고용)</h2>
@@ -376,6 +395,22 @@ syncSeg();
 const keep=()=>{try{const k={};keepIds.forEach(i=>k[i]=$(i).value);localStorage.setItem(KEEP,JSON.stringify(k))}catch{}};
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
 if(!$('bDate').value)$('bDate').value=todayISO();
+/* 빠른 선택: 현장명·공종 저장 목록 */
+const QK='gamri-quick-v1',QF={site:'bSite',work:'bWork'};let qEdit=false;
+let Q={site:[],work:['가설공사(비계)','거푸집·동바리','철근공사','콘크리트공사','한중 콘크리트','방수공사','조적공사','창호공사','안전시설','자재 반입']};
+try{const q=JSON.parse(localStorage.getItem(QK)||'null');if(q&&Array.isArray(q.site)&&Array.isArray(q.work))Q=q}catch{}
+for(const k in QF){const v=$(QF[k]).value.trim();if(v&&!Q[k].includes(v))Q[k].unshift(v)}
+const qSave=()=>{try{localStorage.setItem(QK,JSON.stringify(Q))}catch{}};
+function qRender(){for(const k in QF){const cur=$(QF[k]).value.trim(),box=$(k==='site'?'qSite':'qWork');
+  box.innerHTML=Q[k].length?Q[k].map((v,i)=>`<button type="button" data-k="${k}" data-i="${i}" aria-pressed="${!qEdit&&v===cur}">${esc(v)}${qEdit?'<i aria-label="지우기">✕</i>':''}</button>`).join(''):`<em>${k==='site'?'현장명':'공종'}을 적으면 여기에 저장됩니다</em>`}
+  $('qEdit').textContent=qEdit?'완료':'편집'}
+function qAdd(k){const v=$(QF[k]).value.trim();if(!v)return;Q[k]=[v,...Q[k].filter(x=>x!==v)].slice(0,20);qSave();qRender()}
+for(const k in QF){$(QF[k]).addEventListener('change',()=>qAdd(k));$(QF[k]).addEventListener('input',qRender)}
+document.querySelectorAll('.qchips').forEach(b=>b.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const k=t.dataset.k,i=+t.dataset.i;
+  if(qEdit){Q[k].splice(i,1);qSave();qRender();return}
+  const el=$(QF[k]);el.value=Q[k][i];el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}));
+$('qEdit').addEventListener('click',()=>{qEdit=!qEdit;qRender()});
+qRender();
 const dateText=()=>{const v=$('bDate').value;return v?v.replace(/-/g,'.'):''};
 
 let items=[];// img: {kind,src,u,canvas}  vid: {kind,src(video),u,canvas(overlay),enc(canvas),fig}
