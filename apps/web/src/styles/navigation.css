@@ -2,6 +2,7 @@
 .sidebar-resize {
   display: none;
 }
+
 nav {
   position: fixed;
   inset-inline: 0;
@@ -18,11 +19,13 @@ nav {
     0 4px 22px #00143a1a;
   z-index: 10;
 }
+
 .nav-links {
   position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+
 .nav-indicator {
   position: absolute;
   inset-block: 0;
@@ -31,6 +34,7 @@ nav {
   background: var(--fill);
   pointer-events: none;
 }
+
 nav a {
   position: relative;
   display: flex;
@@ -45,25 +49,30 @@ nav a {
   font-weight: 600;
   border-radius: 999px;
 }
+
 nav a.on {
   color: var(--acc);
 }
+
 @media (prefers-reduced-motion: no-preference) {
   .nav-indicator {
     transition: transform 0.32s cubic-bezier(0.25, 1.2, 0.45, 1);
   }
+
   nav a {
     transition:
       color 0.15s,
       background-color 0.15s;
   }
 }
+
 @media (min-width: 1024px) {
   .app {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
   }
+
   nav {
     position: sticky;
     top: 0;
@@ -77,26 +86,31 @@ nav a.on {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+
   .sidebar-head,
   .brand,
   .sidebar-head button {
     display: flex;
     align-items: center;
   }
+
   .sidebar-head {
     height: 80px;
     justify-content: space-between;
     padding: 0 16px 0 24px;
   }
+
   .brand {
     gap: 9px;
     font-weight: 750;
     font-size: 18px;
     letter-spacing: -0.04em;
   }
+
   .brand svg {
     color: var(--acc);
   }
+
   .sidebar-head button {
     width: 32px;
     height: 32px;
@@ -106,10 +120,12 @@ nav a.on {
     background: transparent;
     color: var(--sub);
   }
+
   .nav-indicator,
   nav[data-collapsed='true'] :is(.brand, a span) {
     display: none;
   }
+
   .nav-links {
     grid-template-columns: minmax(0, 1fr);
     padding: 0 12px 12px;
@@ -117,6 +133,7 @@ nav a.on {
     max-height: calc(100dvh - 80px);
     overflow: auto;
   }
+
   nav a {
     flex-direction: row;
     justify-content: flex-start;
@@ -128,24 +145,29 @@ nav a.on {
     font-weight: 500;
     color: var(--sub);
   }
+
   nav a svg {
     width: 20px;
     height: 20px;
   }
+
   nav[data-collapsed='true'] :is(.sidebar-head, a) {
     justify-content: center;
     padding: 0;
   }
+
   nav a:hover,
   .sidebar-head button:hover {
     background: var(--hover);
     color: var(--text);
   }
+
   nav a.on {
     background: var(--fill);
     color: var(--ink);
     font-weight: 700;
   }
+
   .sidebar-resize {
     display: block;
     position: absolute;
@@ -162,12 +184,15 @@ nav a.on {
     touch-action: none;
     user-select: none;
   }
+
   .sidebar-resize::-webkit-slider-thumb {
     appearance: none;
   }
+
   .sidebar-resize::-moz-range-thumb {
     opacity: 0;
   }
+
   .sidebar-resize:is(:hover, :active, :focus-visible) {
     outline: none;
     background: linear-gradient(

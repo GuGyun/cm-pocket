@@ -24,6 +24,7 @@ const placeholders = {
   bText: '시스템비계 밑받침 하부 지반 침하',
   bDate: '',
 };
+
 const appearance: [keyof BoardData, string, [string, string, string?][]][] = [
   [
     'bSize',
@@ -63,22 +64,28 @@ export function Board({
 }) {
   const [board, setBoard] = useState(initialBoard);
   const [lists, setLists] = useState(() => initialQuick(board));
+
   function change(field: keyof BoardData, value: string) {
     const next = { ...board, [field]: value };
     setBoard(next);
+
     const { bSite, bWork, bSize, bStyle, bPos } = next;
     persist(boardKey, { bSite, bWork, bSize, bStyle, bPos });
   }
+
   function update(field: QuickField, values: string[]) {
     const next = { ...lists, [field]: values };
     setLists(next);
     persist(quickKey, { site: next.bSite, work: next.bWork });
   }
+
   function remember(field: keyof BoardData) {
     if (field !== 'bSite' && field !== 'bWork') {
       return;
     }
+
     const value = board[field].trim();
+
     if (value) {
       update(
         field,
@@ -86,9 +93,11 @@ export function Board({
       );
     }
   }
+
   return (
     <>
       <Quick board={board} lists={lists} choose={change} update={update} />
+
       <div className="board-columns">
         <div className="board-fields">
           <div className="group">
@@ -100,6 +109,7 @@ export function Board({
                 value: board[id],
                 onBlur: () => remember(id),
               };
+
               return (
                 <div
                   className={id === 'bText' ? 'cellrow top' : 'cellrow'}
@@ -121,11 +131,13 @@ export function Board({
                 </div>
               );
             })}
+
             <p className="foot">
               빈칸은 보드에 표시되지 않아요. 새 현장명과 공종은 빠른 선택에
               저장돼요.
             </p>
           </div>
+
           <Related
             key={board.bText}
             text={board.bText}
@@ -133,6 +145,7 @@ export function Board({
             notify={notify}
           />
         </div>
+
         <div className="board-media">
           <div className="group">
             <h2 className="cap">보드 모양</h2>
@@ -149,6 +162,7 @@ export function Board({
               </div>
             ))}
           </div>
+
           <MediaTray
             board={board}
             notify={notify}

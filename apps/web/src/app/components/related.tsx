@@ -18,25 +18,30 @@ export function Related({
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const { data, isPending } = useQuery({ ...lawsQuery, enabled: open });
+
   useEffect(() => {
     if (open) {
       box.current?.scrollIntoView({ block: 'start' });
     }
   }, [open]);
+
   const articles = useMemo(
     () => (open && data ? candidates(text, data.articles, 4) : []),
     [open, data, text],
   );
   const notes =
     open && !articles.length && !isPending ? fallbackNotes(text) : [];
+
   function search() {
     if (!text.trim()) {
       notify('내용에 발견한 문제를 적어 주세요');
       document.querySelector<HTMLTextAreaElement>('#bText')?.focus();
       return;
     }
+
     setOpen(true);
   }
+
   return (
     <>
       <button
@@ -50,6 +55,7 @@ export function Related({
         <span>내용으로 관련 법령 보기</span>
         <em>참고용</em>
       </button>
+
       {open && (
         <div id="lawBox" ref={box}>
           <h2 className="cap">관련 법령 (참고용)</h2>
@@ -57,6 +63,7 @@ export function Related({
             {isPending && (
               <div className="law load">법령 원문에서 후보를 찾는 중…</div>
             )}
+
             {articles.map((a) => (
               <div className="law" key={a.id}>
                 <div className="art">
@@ -74,6 +81,7 @@ export function Related({
                 </Link>
               </div>
             ))}
+
             {notes.map((note) => (
               <div className="law" key={note.t}>
                 <div className="art">{note.s}</div>
@@ -87,6 +95,7 @@ export function Related({
                 </Link>
               </div>
             ))}
+
             {!isPending && !articles.length && !notes.length && (
               <div className="law load">
                 맞는 조항을 찾지 못했습니다. 내용을 조금 더 구체적으로 적어
@@ -94,6 +103,7 @@ export function Related({
               </div>
             )}
           </div>
+
           <p className="foot">
             내용의 단어로 찾은 참고 정보입니다. 적용 전 원문을 확인하세요.
           </p>

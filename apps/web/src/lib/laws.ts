@@ -10,7 +10,9 @@ interface LawDoc {
   url: string;
   up?: { eff: string };
 }
+
 type Row = [number, string, string, string, string, string?];
+
 export interface Article {
   id: number;
   doc: LawDoc;
@@ -23,6 +25,7 @@ async function loadLaws() {
   if (!response.ok) {
     throw new Error('법령 파일을 받지 못했습니다');
   }
+
   const { built, docs, arts }: { built: string; docs: LawDoc[]; arts: Row[] } =
     await response.json();
   const articles = arts.map((row, id) => {
@@ -30,6 +33,7 @@ async function loadLaws() {
     if (!doc) {
       throw new Error('조문의 출처를 찾지 못했습니다');
     }
+
     return {
       id,
       doc,
@@ -37,6 +41,7 @@ async function loadLaws() {
       hay: [doc.n, row[1], row[2], row[4]].join(' ').toLowerCase(),
     };
   });
+
   return { built, docs, articles };
 }
 
@@ -48,6 +53,7 @@ export const lawsQuery = queryOptions({
   gcTime: Infinity,
   retry: false,
 });
+
 export const groups: [string, (name: string) => boolean][] = [
   ['전체', () => true],
   ['산업안전보건', (n) => /^산업안전보건(?:법|기준)/u.test(n)],
@@ -67,8 +73,10 @@ export const groups: [string, (name: string) => boolean][] = [
   ['시설물안전법', (n) => /시설물의 안전/u.test(n)],
   ['기타 기준', (n) => /주택건설기준|구조기준/u.test(n)],
 ];
+
 const STOP =
   /(?:이|가|을|를|은|는|에|의|및|으로|로|에서|함|됨|부족|불량|미설치|미흡|없음|안됨|상태|확인|발견|일부|있음)$/u;
+
 function toks(text: string) {
   return [
     ...new Set(
@@ -80,29 +88,35 @@ function toks(text: string) {
     ),
   ];
 }
+
 export function candidates(text: string, articles: Article[], limit: number) {
   const terms = toks(text);
   const weights = terms.map((term) => {
     const count = articles.filter((a) => a.hay.includes(term)).length;
+
     return { term, weight: count ? Math.log(articles.length / count) : 0 };
   });
+
   return articles
     .map((article) => {
       let score = 0;
       let hits = 0;
       const title = article.row[2].toLowerCase();
+
       for (const { term, weight } of weights) {
         if (article.hay.includes(term)) {
           hits++;
           score += weight * (title.includes(term) ? 2.5 : 1);
         }
       }
+
       if (hits < 2 && terms.length > 1) {
         score *= 0.4;
       }
       if (/산업안전보건기준|감리업무 세부기준|표준안전/u.test(article.doc.n)) {
         score *= 1.2;
       }
+
       return { article, score };
     })
     .filter((x) => x.score > 0)
@@ -110,8 +124,10 @@ export function candidates(text: string, articles: Article[], limit: number) {
     .slice(0, limit)
     .map((x) => x.article);
 }
+
 export function fallbackNotes(text: string) {
   const terms = toks(text);
+
   return core
     .map((note) => ({
       note,

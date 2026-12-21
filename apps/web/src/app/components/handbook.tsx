@@ -12,6 +12,7 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
   if (!terms.length) {
     return text;
   }
+
   const pattern = new RegExp(
     `(${terms
       .map((t) => t.replaceAll(/[.*+?^{}$()|[\]\\]/gu, '\\$&'))
@@ -19,8 +20,10 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
     'giu',
   );
   let offset = 0;
+
   return text.split(pattern).map((chunk, i) => {
     offset += chunk.length;
+
     return i % 2 ? <mark key={offset}>{chunk}</mark> : chunk;
   });
 }
@@ -36,14 +39,17 @@ function ArticleCard({
 }) {
   const { row, doc } = article;
   const [, number, title, chapter, body, update] = row;
+
   const [open, toggle] = useState(expanded);
   const [up, setUp] = useState(false);
+
   const url =
     doc.k === '법령' && /^제\d/u.test(number)
       ? `https://www.law.go.kr/법령/${encodeURIComponent(
           doc.n.replaceAll(/\s/gu, ''),
         )}/${encodeURIComponent(number)}`
       : doc.url;
+
   return (
     <article className="card art2">
       <div className="meta">
@@ -53,15 +59,18 @@ function ArticleCard({
         {number} {title && <Highlight terms={terms} text={`(${title})`} />}
         {update && <span className="badge2">개정 예정</span>}
       </h3>
+
       <div className={open ? 'body' : 'body clip'}>
         <Highlight text={body} terms={terms} />
       </div>
+
       {up && (
         <div className="up">
           [개정 예정, {doc.up?.eff} 시행]{'\n'}
           {update}
         </div>
       )}
+
       <div className="tools">
         <button type="button" onClick={() => toggle(!open)}>
           {open ? '접기' : '펼치기'}
@@ -89,11 +98,13 @@ function Notes({ category, terms }: { category: string; terms: string[] }) {
         [h.t, h.s, h.c, ...h.b, h.m].join(' ').toLowerCase().includes(term),
       ),
   );
+
   return (
     <>
       <div className="count" id="cnt">
         {notes.length}개 항목
       </div>
+
       <div id="list">
         {notes.map((h) => (
           <article key={h.t} className="card">
@@ -110,6 +121,7 @@ function Notes({ category, terms }: { category: string; terms: string[] }) {
               )}{' '}
               · {h.c}
             </div>
+
             <ul>
               {h.b.map((line) => (
                 <li key={line}>
@@ -117,6 +129,7 @@ function Notes({ category, terms }: { category: string; terms: string[] }) {
                 </li>
               ))}
             </ul>
+
             {h.m && (
               <div className="memo">
                 <b>실무 메모</b> <Highlight terms={terms} text={h.m} />
@@ -124,12 +137,14 @@ function Notes({ category, terms }: { category: string; terms: string[] }) {
             )}
           </article>
         ))}
+
         {notes.length === 0 && (
           <div className="empty">
             찾는 항목이 없습니다. 법령 원문에서 찾아 보세요.
           </div>
         )}
       </div>
+
       <p className="hint">
         원문 확인일 2026-12-18 (국가법령정보센터, 국가건설기준센터). 실무 메모는
         작성자의 해석입니다.
@@ -156,6 +171,7 @@ function Laws({
   more: () => void;
 }) {
   const { data, isError, refetch } = useQuery(lawsQuery);
+
   if (isError) {
     return (
       <div className="empty">
@@ -166,9 +182,11 @@ function Laws({
       </div>
     );
   }
+
   if (!data) {
     return <div className="empty">법령 원문을 불러오는 중…</div>;
   }
+
   const filter =
     groups.find(([name]) => name === category)?.[1] ?? (() => true);
   const docs = data.docs.filter((d) => filter(d.n));
@@ -182,12 +200,14 @@ function Laws({
         if (browsing || !filter(a.doc.n)) {
           return false;
         }
+
         return terms.every((t) =>
           /^제?\d+조(?:의\d+)?$/u.test(t)
             ? a.row[1] === (t.startsWith('제') ? t : `제${t}`)
             : a.hay.includes(t),
         );
       });
+
   return (
     <>
       <div className="count" id="cnt">
@@ -195,6 +215,7 @@ function Laws({
           ? `${docs.length}개 법령·규칙 · 검색어를 넣으면 조문을 찾습니다`
           : `${documentName ?? ''} ${rows.length.toLocaleString()}개 조문`}
       </div>
+
       <div id="list" className={browsing ? 'document-list' : 'article-list'}>
         {browsing &&
           docs.map((d) => (
@@ -213,6 +234,7 @@ function Laws({
               </button>
             </article>
           ))}
+
         {rows.slice(0, limit).map((row) => (
           <ArticleCard
             key={row.id}
@@ -221,17 +243,20 @@ function Laws({
             expanded={!!article}
           />
         ))}
+
         {!browsing && rows.length === 0 && (
           <div className="empty">
             찾는 조문이 없습니다. 단어를 줄이거나 바꿔 보세요.
           </div>
         )}
       </div>
+
       {rows.length > limit && (
         <button type="button" id="more" className="btn more" onClick={more}>
           더 보기
         </button>
       )}
+
       <p className="hint">
         법령 {data.docs.filter((d) => d.k === '법령').length}개·행정규칙{' '}
         {data.docs.filter((d) => d.k === '행정규칙').length}개, 조문{' '}
@@ -253,20 +278,24 @@ export function Handbook({ selection }: { selection?: Selection }) {
   );
   const [doc, setDoc] = useState<string>();
   const [limit, setLimit] = useState(50);
+
   const terms = useDeferredValue(query)
     .trim()
     .toLowerCase()
     .split(/\s+/u)
     .filter(Boolean);
+
   function reset(name = '전체') {
     setCategory(name);
     setDoc(undefined);
     setArticle(undefined);
     setLimit(50);
   }
+
   const categories = full
     ? groups.map(([name]) => name)
     : ['전체', ...new Set(core.map((h) => h.c))];
+
   return (
     <>
       <div className="handbook-controls">
@@ -283,6 +312,7 @@ export function Handbook({ selection }: { selection?: Selection }) {
             ['full', '법령 원문'],
           ]}
         />
+
         <div className="search">
           <div className="sbox">
             <MagnifyingGlassIcon weight="bold" aria-hidden />
@@ -301,6 +331,7 @@ export function Handbook({ selection }: { selection?: Selection }) {
               }}
             />
           </div>
+
           <div className="chips" id="cats">
             {categories.map((name) => (
               <button
@@ -315,6 +346,7 @@ export function Handbook({ selection }: { selection?: Selection }) {
           </div>
         </div>
       </div>
+
       <div className="handbook-results">
         {full ? (
           <Laws

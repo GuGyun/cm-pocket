@@ -12,6 +12,7 @@ export function Segments({
   onSelect: (value: string) => void;
 }) {
   const index = options.findIndex(([key]) => key === value);
+
   return (
     <fieldset
       className={`seg live${id === 'hbMode' ? ' modes' : ''}`}
@@ -28,6 +29,7 @@ export function Segments({
           transform: `translateX(calc(${index * 100}% + ${2 + index * 2}px))`,
         }}
       />
+
       {options.map(([key, text, description]) => (
         <button
           key={key}

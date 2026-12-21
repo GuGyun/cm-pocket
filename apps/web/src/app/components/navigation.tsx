@@ -16,6 +16,7 @@ export const views = {
   cad: { title: '도면', icon: RulerIcon },
   handbook: { title: '핸드북', icon: BookOpenIcon },
 };
+
 const items = Object.keys(views) as (keyof typeof views)[];
 const sidebarKey = 'gamri-sidebar-v1';
 const clamp = (value: number) => Math.max(200, Math.min(320, value));
@@ -23,6 +24,7 @@ const clamp = (value: number) => Math.max(200, Math.min(320, value));
 function initialSidebar() {
   try {
     const saved = JSON.parse(localStorage.getItem(sidebarKey) ?? '{}');
+
     return {
       collapsed: saved.collapsed === true,
       width: Number.isFinite(saved.width) ? clamp(saved.width) : 240,
@@ -36,10 +38,12 @@ export function Navigation({ view }: { view: keyof typeof views }) {
   const [sidebar, setSidebar] = useState(initialSidebar);
   const { collapsed, width } = sidebar;
   const Toggle = collapsed ? CaretDoubleRightIcon : CaretDoubleLeftIcon;
+
   function update(next: typeof sidebar) {
     setSidebar(next);
     persist(sidebarKey, next);
   }
+
   return (
     <nav aria-label="주요 메뉴" data-collapsed={collapsed}>
       <div className="sidebar-head" style={{ width: collapsed ? 72 : width }}>
@@ -56,15 +60,18 @@ export function Navigation({ view }: { view: keyof typeof views }) {
           <Toggle weight="bold" size={16} aria-hidden />
         </button>
       </div>
+
       <div className="nav-links">
         <div
           aria-hidden
           className="nav-indicator"
           style={{ transform: `translateX(${items.indexOf(view) * 100}%)` }}
         />
+
         {items.map((key) => {
           const { title, icon: Icon } = views[key];
           const active = key === view;
+
           return (
             <Link
               key={key}
@@ -83,6 +90,7 @@ export function Navigation({ view }: { view: keyof typeof views }) {
           );
         })}
       </div>
+
       {!collapsed && (
         <input
           className="sidebar-resize"

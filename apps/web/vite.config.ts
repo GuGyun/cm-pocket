@@ -8,6 +8,7 @@ import { defineConfig } from 'vite';
 
 // GitHub Pages가 저장소 루트에서 제공하는 원본 리소스만 개발 서버와 공유한다.
 const publicDir = path.resolve(import.meta.dirname, '.tanstack/public');
+
 for (const file of [
   'laws.json',
   'manifest.webmanifest',
@@ -23,6 +24,7 @@ for (const file of [
     { recursive: true },
   );
 }
+
 export default defineConfig(({ command, isPreview }) => ({
   base:
     command === 'build' || isPreview

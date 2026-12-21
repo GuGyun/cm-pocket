@@ -25,17 +25,22 @@ function Preview({
   const view = useRef<HTMLDivElement>(null);
   const { src, canvas } = item;
   const video = src instanceof HTMLVideoElement ? src : null;
+
   useEffect(() => {
     view.current?.replaceChildren(...(video ? [video, canvas] : [canvas]));
   }, [video, canvas]);
+
   useEffect(() => {
     const frame = requestAnimationFrame(() => paint(item, board));
+
     return () => cancelAnimationFrame(frame);
   }, [item, board]);
+
   function play() {
     if (!video || busy) {
       return;
     }
+
     if (video.paused) {
       video.play().catch(() => {
         /* 자동 재생을 허용하지 않으면 사용자 입력을 기다린다. */
@@ -44,15 +49,18 @@ function Preview({
       video.pause();
     }
   }
+
   return (
     <figure className={video ? 'vf' : ''}>
       <div ref={view} />
+
       {video && (
         <button type="button" className="tag" disabled={busy} onClick={play}>
           영상 재생 / 정지 · {Math.floor(video.duration / 60)}:
           {String(Math.floor(video.duration % 60)).padStart(2, '0')}
         </button>
       )}
+
       <button
         type="button"
         className="x"
@@ -81,6 +89,7 @@ export function MediaTray({
     files: File[];
     downloads: string[];
   }>();
+
   useEffect(
     () => () => {
       for (const url of output?.downloads ?? []) {
@@ -89,12 +98,16 @@ export function MediaTray({
     },
     [output],
   );
+
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
+
   const audio = useRef<AudioContext | undefined>(undefined);
   const owned = useRef(new Set<Media>());
+
   useEffect(() => {
     const media = owned.current;
+
     return () => {
       for (const item of media) {
         release(item);
@@ -102,10 +115,12 @@ export function MediaTray({
       audio.current?.close();
     };
   }, []);
+
   async function add(files: File[]) {
     setOutput(undefined);
     setBusy(true);
     setStatus('');
+
     for (const file of files) {
       try {
         const item = await loadMedia(file);
@@ -115,8 +130,10 @@ export function MediaTray({
         notify('파일을 읽지 못했습니다');
       }
     }
+
     setBusy(false);
   }
+
   function remove(item: Media) {
     release(item);
     owned.current.delete(item);
@@ -124,13 +141,16 @@ export function MediaTray({
     setStatus('');
     setItems((list) => list.filter((x) => x !== item));
   }
+
   async function save() {
     setBusy(true);
     setStatus('');
     setOutput(undefined);
+
     try {
       audio.current = prepareVideos(items, audio.current);
       const files: File[] = [];
+
       for (const [i, item] of items.entries()) {
         files.push(
           await exportMedia(
@@ -146,6 +166,7 @@ export function MediaTray({
           ),
         );
       }
+
       setStatus('');
       setOutput({
         board,
@@ -160,7 +181,9 @@ export function MediaTray({
       setBusy(false);
     }
   }
+
   const files = output?.board === board ? output.files : [];
+
   async function share() {
     try {
       await navigator.share({ files });
@@ -171,15 +194,18 @@ export function MediaTray({
       }
     }
   }
+
   function pick(input: HTMLInputElement) {
     if (input.files?.length) {
       add([...input.files]);
     }
     input.value = '';
   }
+
   return (
     <div className="group media-panel">
       <h2 className="cap">사진·영상</h2>
+
       <div className="pick">
         <label className="main">
           <input
@@ -193,6 +219,7 @@ export function MediaTray({
           <CameraIcon weight="fill" size={22} aria-hidden />
           사진
         </label>
+
         <label>
           <input
             id="bVid"
@@ -205,6 +232,7 @@ export function MediaTray({
           <VideoCameraIcon weight="fill" size={22} aria-hidden />
           영상
         </label>
+
         <label>
           <input
             id="bLib"
@@ -218,6 +246,7 @@ export function MediaTray({
           앨범
         </label>
       </div>
+
       <div className="prev" id="prev">
         {items.map((item) => (
           <Preview
@@ -229,6 +258,7 @@ export function MediaTray({
           />
         ))}
       </div>
+
       {items.length ? (
         <div className="actions">
           <button
@@ -240,6 +270,7 @@ export function MediaTray({
           >
             저장
           </button>
+
           <button
             type="button"
             className="btn"
@@ -265,12 +296,14 @@ export function MediaTray({
               data-color={board.bStyle}
             />
           </div>
+
           <div>
             <b>선택한 위치에 보드가 붙어요</b>
             영상은 저장할 때 재생 시간만큼 걸려요.
           </div>
         </div>
       )}
+
       <div className="status" id="bSt" aria-live="polite">
         {status}
         {files.length > 0 &&

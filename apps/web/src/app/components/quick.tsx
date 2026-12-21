@@ -14,10 +14,12 @@ function EditField({
   finish: (s: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
   }, []);
+
   return (
     <input
       ref={input}
@@ -30,6 +32,7 @@ function EditField({
         if (e.nativeEvent.isComposing) {
           return;
         }
+
         if (e.key === 'Escape') {
           finish('');
         }
@@ -55,22 +58,27 @@ export function Quick({
 }) {
   const [editing, edit] = useState(false);
   const [target, setTarget] = useState<{ field: QuickField; value: string }>();
+
   function finish(field: QuickField, old: string, value: string) {
     setTarget(undefined);
     if (!value || old === value) {
       return;
     }
+
     const list = lists[field].filter((x) => x !== value);
+
     if (old) {
       list.splice(list.indexOf(old), 1, value);
     } else {
       list.unshift(value);
     }
+
     update(field, list);
     if (old && board[field].trim() === old) {
       choose(field, value);
     }
   }
+
   return (
     <div className="group quick">
       <div className="capbar">
@@ -86,6 +94,7 @@ export function Quick({
           {editing ? '완료' : '편집'}
         </button>
       </div>
+
       {quickFields.map((field) => (
         <div key={field} className="qrow">
           <span>{fields[field]}</span>
@@ -93,6 +102,7 @@ export function Quick({
             {!editing && !lists[field].length && (
               <em>{fields[field]}을 입력하면 여기에 저장돼요</em>
             )}
+
             {(editing ? ['', ...lists[field]] : lists[field]).map((value) => {
               if (target?.field === field && target.value === value) {
                 return (
@@ -104,6 +114,7 @@ export function Quick({
                   />
                 );
               }
+
               return (
                 <div className="qchip flex shrink-0 items-center" key={value}>
                   <button
@@ -120,6 +131,7 @@ export function Quick({
                   >
                     {value || '＋ 추가'}
                   </button>
+
                   {editing && value && (
                     <button
                       type="button"

@@ -37,6 +37,7 @@ export const Route = createRootRoute({
   shellComponent: Document,
   component: Providers,
 });
+
 function Document({ children }: { children: ReactNode }) {
   return (
     <html lang="ko">
@@ -50,8 +51,10 @@ function Document({ children }: { children: ReactNode }) {
     </html>
   );
 }
+
 function Providers() {
   const [client] = useState(() => new QueryClient());
+
   return (
     <QueryClientProvider client={client}>
       <Outlet />
