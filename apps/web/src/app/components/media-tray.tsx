@@ -257,8 +257,18 @@ export function MediaTray({
         </div>
       ) : (
         <div className="empty" id="noPhoto">
-          <b>선택한 위치에 보드가 붙어요</b>
-          영상은 저장할 때 재생 시간만큼 걸려요.
+          <div className="sample" aria-hidden="true">
+            <div
+              className="sample-board"
+              data-size={board.bSize}
+              data-pos={board.bPos}
+              data-color={board.bStyle}
+            />
+          </div>
+          <div>
+            <b>선택한 위치에 보드가 붙어요</b>
+            영상은 저장할 때 재생 시간만큼 걸려요.
+          </div>
         </div>
       )}
       <div className="status" id="bSt" aria-live="polite">

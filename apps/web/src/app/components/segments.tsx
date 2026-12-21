@@ -14,7 +14,7 @@ export function Segments({
   const index = options.findIndex(([key]) => key === value);
   return (
     <fieldset
-      className={`seg live hasthumb${id === 'hbMode' ? ' modes' : ''}`}
+      className={`seg live${id === 'hbMode' ? ' modes' : ''}`}
       style={{ border: 0 }}
       aria-label={label}
       id={id}

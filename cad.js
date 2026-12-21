@@ -315,8 +315,37 @@ async function readDWG(buf,st){
 /* ---------- 화면 ---------- */
 let G=null,view={s:1,tx:0,ty:0},measure=true,snapOn=true,orthoOn=false,pts=[],results=[],hover=null,dpr=1;
 const cv=$('cadCv'),ctx=cv.getContext('2d');
-function resize(){const r=cv.getBoundingClientRect();dpr=Math.min(3,window.devicePixelRatio||1);cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);draw()}
-function fit(box){if(!G)return;const r=cv.getBoundingClientRect(),[x0,y0,x1,y1]=box||G.box,w=(x1-x0)||1,h=(y1-y0)||1;view.s=Math.min(r.width/w,r.height/h)*.92;view.tx=r.width/2-(x0+x1)/2*view.s;view.ty=r.height/2+(y0+y1)/2*view.s;draw()}
+let viewport=null;
+function fitScale({width,height},[x0,y0,x1,y1]){
+  return Math.min(width/((x1-x0)||1),height/((y1-y0)||1))*.92;
+}
+function fit(box){
+  if(!G||!viewport)return;
+  const bounds=box||G.box,[x0,y0,x1,y1]=bounds;
+  view.s=fitScale(viewport,bounds);
+  view.tx=viewport.width/2-(x0+x1)/2*view.s;
+  view.ty=viewport.height/2+(y0+y1)/2*view.s;
+  draw();
+}
+function resize(){
+  const next=cv.getBoundingClientRect();
+  if(!next.width||!next.height)return;
+  const prev=viewport;
+  viewport=next;
+  dpr=Math.min(3,window.devicePixelRatio||1);
+  cv.width=Math.round(next.width*dpr);
+  cv.height=Math.round(next.height*dpr);
+  if(G&&!prev){fit();return}
+  if(G){
+    // 화면 회전 및 창 크기 변경 시 중심 좌표와 전체 도면 대비 확대율을 유지한다.
+    const ratio=fitScale(next,G.box)/fitScale(prev,G.box);
+    view.tx=next.width/2+(view.tx-prev.width/2)*ratio;
+    view.ty=next.height/2+(view.ty-prev.height/2)*ratio;
+    view.s*=ratio;
+    hover=null;
+  }
+  draw();
+}
 const toW=(sx,sy)=>[(sx-view.tx)/view.s,(view.ty-sy)/view.s];
 const toS=(x,y)=>[x*view.s+view.tx,view.ty-y*view.s];
 let raf=0;function draw(){cancelAnimationFrame(raf);raf=requestAnimationFrame(paint)}
@@ -359,8 +388,15 @@ function fmt(v){const u=(UNITS[G&&G.units]||UNITS[0])[0];const n=v.toLocaleStrin
 // 객체 스냅: 0 끝점 1 중간점 2 중심 3 교차점 4 수직 5 근처점 (우선순위 가중치, 화면 px)
 const SNAP_NAME=['끝점','중간점','중심','교차점','수직','근처점','직교'],SNAP_PEN=[0,6,6,0,10,24,0];
 const snapLabel=p=>p&&p[2]!=null?SNAP_NAME[p[2]]+(p[3]?' 맞춤':''):'자유점';
+// 화면이 좁으면 같은 터치 반경이 더 많은 격자 칸을 덮는다.
+// 탐색 한도를 넘어 스냅이 꺼지는 대신 포인터에 가까운 칸부터 찾는다.
+function snapRange(g,x,y,radius,maxCells){
+  const r=Math.min(radius,g.cell*maxCells);
+  return [Math.floor((x-r-g.x0)/g.cell),Math.floor((x+r-g.x0)/g.cell),
+          Math.floor((y-r-g.y0)/g.cell),Math.floor((y+r-g.y0)/g.cell)];
+}
 function nearSegs(wx,wy,R){
-  const g=G.sg;if(!g)return [];const c=g.cell,i0=Math.floor((wx-R-g.x0)/c),i1=Math.floor((wx+R-g.x0)/c),j0=Math.floor((wy-R-g.y0)/c),j1=Math.floor((wy+R-g.y0)/c);
+  const g=G.sg;if(!g)return [];const [i0,i1,j0,j1]=snapRange(g,wx,wy,R,9);
   if((i1-i0+1)*(j1-j0+1)>400)return [];
   const seen=new Set(),out=[];
   for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const a=g.m.get(i+','+j);if(!a)continue;for(const v of a){if(seen.has(v))continue;seen.add(v);
@@ -379,7 +415,7 @@ function orthoAt(sx,sy,touch){ // 직교: 첫 점에서 가로 또는 세로로�
     if(H){if(!S.dy)continue;const t=(fy-S.ay)/S.dy;if(t>=-1e-9&&t<=1+1e-9)cand(S.ax+S.dx*t,fy,3)}
     else{if(!S.dx)continue;const t=(fx-S.ax)/S.dx;if(t>=-1e-9&&t<=1+1e-9)cand(fx,S.ay+S.dy*t,3)}}
   // 근처 끝점·중간점·중심에 맞춤 (직교선 위로 투영)
-  const g=G.grid,c=g.cell,i0=Math.floor((tx-R-g.x0)/c),i1=Math.floor((tx+R-g.x0)/c),j0=Math.floor((ty-R-g.y0)/c),j1=Math.floor((ty+R-g.y0)/c);
+  const g=G.grid,[i0,i1,j0,j1]=snapRange(g,tx,ty,R,31);
   if((i1-i0+1)*(j1-j0+1)<=4000)for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const a=g.m.get(i+','+j);if(!a)continue;
     for(const k of a){const x=G.snaps[k*3],y=G.snaps[k*3+1],t=G.snaps[k*3+2];if(Math.hypot(x-tx,y-ty)>R)continue;const px=H?x:fx,py=H?fy:y;
       const d=Math.hypot(x-tx,y-ty)*view.s+SNAP_PEN[t]+4;if(d<bs){bs=d;best=[px,py,t,Math.abs(H?y-fy:x-fx)>1e-9?1:0]}}}
@@ -391,7 +427,7 @@ function snapAt(sx,sy,touch){
   const Rpx=touch?34:20,R=Rpx/view.s;let best=null,bs=1/0;
   const cand=(x,y,t)=>{const d=Math.hypot(x-wx,y-wy)*view.s;if(d>Rpx)return;const sc=d+SNAP_PEN[t];if(sc<bs){bs=sc;best=[x,y,t]}};
   // 끝점·중간점·중심 (저장된 점)
-  const g=G.grid,c=g.cell,i0=Math.floor((wx-R-g.x0)/c),i1=Math.floor((wx+R-g.x0)/c),j0=Math.floor((wy-R-g.y0)/c),j1=Math.floor((wy+R-g.y0)/c);
+  const g=G.grid,[i0,i1,j0,j1]=snapRange(g,wx,wy,R,31);
   if((i1-i0+1)*(j1-j0+1)<=4000)for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const a=g.m.get(i+','+j);if(!a)continue;for(const k of a)cand(G.snaps[k*3],G.snaps[k*3+1],G.snaps[k*3+2])}
   const segs=nearSegs(wx,wy,R);
   // 교차점
@@ -447,10 +483,10 @@ listen($('cadFile'),'change',async e=>{
     if(!next.count&&!next.texts.length)throw new Error('그릴 수 있는 도형이 없습니다');
     G=next;pts=[];results=[];hover=null;$('cadName').textContent=f.name;$('cadEmpty').hidden=true;$('cadTools').hidden=false;
     const u=(UNITS[G.units]||UNITS[0])[1];st.textContent=`도형 ${G.count.toLocaleString()}개 · 글자 ${G.texts.length.toLocaleString()}개 · 단위 ${u} · ${Math.round(performance.now()-t0)}ms`;
-    resize();fit();showResult();
+    viewport=null;resize();showResult();
   }catch(err){st.textContent='도면을 읽지 못했습니다: '+(err.message||err)}
 });
-const observer=new ResizeObserver(()=>{if(cv.offsetParent){const had=cv.width;resize();if(!had&&G)fit()}});
+const observer=new ResizeObserver(resize);
 observer.observe(cv);
 signal.addEventListener('abort',()=>{observer.disconnect();cancelAnimationFrame(raf);delete window.cadDebug},{once:true});
 window.cadDebug={parseDXF,build,get:()=>G,view,fit,snapAt,setHover:h=>{hover=h;draw()}};

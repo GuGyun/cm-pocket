@@ -20,7 +20,7 @@ export const Route = createRootRoute({
       { title: '감리 수첩' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-title', content: '감리 수첩' },
-      { name: 'theme-color', content: '#f2f2f7' },
+      { name: 'theme-color', content: '#f2f4f6' },
     ],
     links: [
       { rel: 'stylesheet', href: styles },
