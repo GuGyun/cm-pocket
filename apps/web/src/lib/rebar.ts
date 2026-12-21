@@ -1,22 +1,21 @@
-// 철근 정착·이음길이 계산 (KDS 14 20 52, 인장 이형철근)
-// 기준값은 '일람표/도면 변환기'(INNO PreCheck 주석 도구 v2.9)의 계산식과
-// 현장 구조일반사항 표(117동 14F 수직재 도면 표제란)를 그대로 옮겼다.
+import {
+  hookCoverTable,
+  hookTable,
+  lapTable,
+  straightTable,
+} from '~/lib/rebar-table';
 
-export type Rule = 'simple' | 'slab' | 'found';
+// 철근 정착·이음길이. 현장 구조일반사항(S-101~S-103) 표 값을 우선 쓰고,
+// 표에 없는 조건만 같은 계산식(KDS 14 20 52)으로 구한다.
+
+type Rule = 'simple' | 'slab' | 'found';
 
 export interface Member {
   name: string;
   fck: number;
   rule: Rule;
-  top: boolean;
-  // 현장 구조일반사항 표 값 (D10~D25, 없는 칸은 null)
-  ld: (number | null)[];
-  ls: (number | null)[];
-}
-
-export interface Grade {
-  name: string;
-  fy: number;
+  // 표의 행 묶음 번호. 상부철근 표가 없으면 top 생략
+  rows: { normal: number; top?: number };
 }
 
 interface Step {
@@ -24,13 +23,19 @@ interface Step {
   text: string;
 }
 
-export interface Result {
-  db: number;
-  ldRaw: number;
-  ld: number;
-  lsA: number;
-  lsB: number;
-  steps: Step[];
+export interface Length {
+  // 화면에 보여 줄 값: 표 값이 있으면 표 값
+  value: number;
+  calc: number;
+  table?: number;
+}
+
+export interface HookOptions {
+  angle: 90 | 180;
+  // 측면 피복 70mm 이상 (90°는 갈고리 넘어선 부분 피복 50mm 이상)
+  cover: boolean;
+  // 띠철근·스터럽으로 3db 이하 간격 둘러쌈
+  ties: boolean;
 }
 
 // 공칭지름 (mm)
@@ -47,227 +52,132 @@ const diameters: Record<number, number> = {
 
 export const sizes = Object.keys(diameters).map(Number);
 
-// 현장 표의 철근 열
-export const tableSizes = [10, 13, 16, 19, 22, 25];
-
-export const grades: Grade[] = [
+export const grades = [
   { name: 'SD400', fy: 400 },
   { name: 'SD500', fy: 500 },
   { name: 'SD600', fy: 600 },
 ];
 
-export const strengths = [21, 24, 27, 30, 35, 40];
+const tableStrengths = [21, 24, 27, 30, 35];
 
-// 현장 강종: D16 이하 SD500(SHD), D19 이상 SD600(UHD)
+export const strengths = [...tableStrengths, 40];
+
+export const members: Member[] = [
+  { name: '기둥', fck: 27, rule: 'simple', rows: { normal: 0 } },
+  { name: '보', fck: 27, rule: 'simple', rows: { normal: 0, top: 1 } },
+  { name: '슬래브', fck: 27, rule: 'slab', rows: { normal: 2 } },
+  { name: '벽체', fck: 27, rule: 'slab', rows: { normal: 2 } },
+  { name: '기초', fck: 24, rule: 'found', rows: { normal: 3, top: 4 } },
+];
+
+// 구조재료강도: HD16 이하 SD500, HD19 이상 SD600
 export function siteGrade(d: number) {
   return d <= 16 ? 'SD500' : 'SD600';
 }
 
-export function mark(d: number, grade: string) {
-  const prefix: Record<string, string> = {
-    SD400: 'HD',
-    SD500: 'SHD',
-    SD600: 'UHD',
-  };
+// SD600 사용 시 최소 피복두께 (1.3 피복두께와 비교해 큰 값)
+export function minimumCover(rule: Rule, d: number) {
+  if (rule === 'simple') {
+    return { 29: 50, 32: 60 }[d] ?? 40;
+  }
 
-  return `${prefix[grade] ?? 'D'}${d}`;
+  return { 10: 20, 13: 30, 16: 40, 19: 40, 22: 50, 25: 50, 29: 60 }[d] ?? 70;
 }
 
-export const rules: Record<Rule, string> = {
-  simple: '약산식',
-  slab: '정밀식, c = 피복 20 + db/2',
-  found: '정밀식, c = 50',
-};
-
-export const members: Member[] = [
-  {
-    name: '기초 상부근',
-    fck: 24,
-    rule: 'found',
-    top: true,
-    ld: [null, 490, 610, 880, 1420, 1850],
-    ls: [null, 640, 790, 1140, 1840, 2410],
-  },
-  {
-    name: '기초 하부근',
-    fck: 24,
-    rule: 'found',
-    top: false,
-    ld: [null, 380, 470, 680, 1090, 1430],
-    ls: [null, 490, 610, 880, 1420, 1850],
-  },
-  {
-    name: '슬래브',
-    fck: 27,
-    rule: 'slab',
-    top: false,
-    ld: [300, 430, 630, 1030, 1650, 2050],
-    ls: [350, 560, 820, 1340, 2150, 2670],
-  },
-  {
-    name: '보 상부근',
-    fck: 27,
-    rule: 'simple',
-    top: true,
-    ld: [580, 770, 960, 1380, 2000, 2000],
-    ls: [750, 1000, 1250, 1790, 2600, 2980],
-  },
-  {
-    name: '보 하부근',
-    fck: 27,
-    rule: 'simple',
-    top: false,
-    ld: [440, 590, 740, 1060, 1540, 1760],
-    ls: [580, 770, 960, 1380, 2000, 2290],
-  },
-  {
-    name: '기둥',
-    fck: 27,
-    rule: 'simple',
-    top: false,
-    ld: [440, 590, 740, 1060, 1540, 1760],
-    ls: [580, 770, 960, 1380, 2000, 2290],
-  },
-  {
-    name: '벽체',
-    fck: 27,
-    rule: 'slab',
-    top: false,
-    ld: [300, 430, 630, 1030, 1650, 2050],
-    ls: [350, 560, 820, 1340, 2150, 2670],
-  },
-];
-
-// 300mm 이상, 10mm 단위 올림
-function round(x: number) {
-  return Math.max(300, Math.ceil(x / 10 - 1e-9) * 10);
-}
+const ceil = (x: number, min: number) =>
+  Math.ceil(Math.max(x, min) / 10 - 1e-9) * 10;
 
 const f = (x: number, digits = 1) =>
   x.toLocaleString('ko-KR', { maximumFractionDigits: digits });
 
-export function calculate(
-  rule: Rule,
+function length(calc: number, table?: number | null): Length {
+  return { value: table ?? calc, calc, table: table ?? undefined };
+}
+
+export function straight(
+  member: Member,
   top: boolean,
   d: number,
   fy: number,
   fck: number,
-): Result {
+) {
   const db = diameters[d] ?? d;
   const alpha = top ? 1.3 : 1;
-  const gamma = d <= 19 ? 0.8 : 1;
+  const size = d <= 19 ? 0.8 : 1;
   const root = Math.sqrt(fck);
-  const steps: Step[] = [
-    {
-      label: '입력',
-      text: `db = ${f(db, 2)}mm, fy = ${fy}MPa, fck = ${fck}MPa, √fck = ${f(root, 3)}`,
-    },
-    {
-      label: '계수',
-      text: `α = ${alpha}${top ? ' (상부근)' : ''}, β = 1, λ = 1, ${rule === 'simple' ? '크기계수' : 'γ'} = ${gamma}${d <= 19 ? ' (D19 이하)' : ''}`,
-    },
-  ];
-  let ldRaw: number;
+  const steps: Step[] = [];
+  let raw = (0.6 * db * fy * alpha * size) / root;
 
-  if (rule === 'simple') {
-    ldRaw = (0.6 * db * fy * alpha * gamma) / root;
+  if (member.rule === 'simple') {
     steps.push({
-      label: '약산식',
-      text: `ld = 0.6·db·fy·α·β/(λ√fck) × ${gamma} = 0.6 × ${f(db, 2)} × ${fy} × ${alpha} / ${f(root, 3)} × ${gamma} = ${f(ldRaw)}mm`,
+      label: '정착 ld',
+      text: `0.6·db·fy/√fck × α × ${size} = 0.6 × ${f(db, 2)} × ${fy} / ${f(root, 3)} × ${alpha} × ${size} = ${f(raw)}mm`,
     });
   } else {
-    const c = rule === 'found' ? 50 : 20 + db / 2;
+    const c = member.rule === 'found' ? 50 : 20 + db / 2;
     const ratio = Math.min(2.5, c / db);
-    ldRaw = (0.9 * db * fy * alpha * gamma) / root / ratio;
+
+    raw = (0.9 * db * fy * alpha * size) / root / ratio;
     steps.push(
       {
-        label: '(c+Ktr)/db',
-        text: `c = ${rule === 'found' ? '50' : `20 + ${f(db, 2)}/2 = ${f(c, 2)}`}mm, Ktr = 0 → ${f(c / db, 3)}${c / db > 2.5 ? ' → 상한 2.5' : ''}`,
+        label: 'c/db',
+        text: `${f(c, 2)} / ${f(db, 2)} = ${f(c / db, 2)}${c / db > 2.5 ? ' → 상한 2.5' : ''}`,
       },
       {
-        label: '정밀식',
-        text: `ld = 0.9·db·fy·α·β·γ/(λ√fck) ÷ ${f(ratio, 3)} = 0.9 × ${f(db, 2)} × ${fy} × ${alpha} × ${gamma} / ${f(root, 3)} / ${f(ratio, 3)} = ${f(ldRaw)}mm`,
+        label: '정착 ld',
+        text: `0.9·db·fy/√fck × α·γ ÷ (c/db) = 0.9 × ${f(db, 2)} × ${fy} / ${f(root, 3)} × ${alpha} × ${size} ÷ ${f(ratio, 2)} = ${f(raw)}mm`,
       },
     );
   }
 
-  const ld = round(ldRaw);
-  const lsA = round(ldRaw);
-  const lsB = round(1.3 * ldRaw);
+  const block = top ? member.rows.top : member.rows.normal;
+  const row = tableStrengths.indexOf(fck);
+  const column = sizes.indexOf(d);
+  const pick = (table: typeof straightTable) =>
+    block === undefined ? undefined : table[fy]?.[block]?.[row]?.[column];
 
-  steps.push(
-    { label: '정착길이', text: `${f(ldRaw)} → ${ld}mm (300 이상, 10mm 올림)` },
-    {
-      label: '이음길이',
-      text: `B급 1.3 × ${f(ldRaw)} = ${f(1.3 * ldRaw)} → ${lsB}mm, A급 1.0ld → ${lsA}mm`,
-    },
-  );
+  const ld = length(ceil(raw, 300), pick(straightTable));
+  const lap = length(ceil(1.3 * raw, 300), pick(lapTable));
 
-  return { db, ldRaw, ld, lsA, lsB, steps };
+  steps.push({
+    label: 'B급 이음',
+    text: `1.3 × ${f(raw)} = ${f(1.3 * raw)}mm`,
+  });
+
+  return { ld, lap, steps };
 }
 
-export interface HookOptions {
-  angle: 90 | 180;
-  // ① 측면 피복 70mm 이상 (90°는 갈고리 넘어선 부분 피복 50mm 이상)
-  cover: boolean;
-  // ②·③ 띠철근·스터럽으로 3db 이하 간격 둘러쌈
-  ties: boolean;
-}
-
-export interface HookResult {
-  lhb: number;
-  factor: number;
-  ldhRaw: number;
-  ldh: number;
-  tiesAllowed: boolean;
-  steps: Step[];
-}
-
-// KDS 14 20 52 4.1.5 표준갈고리를 갖는 인장 이형철근 (β = 1, λ = 1)
-export function hook(
-  d: number,
-  fy: number,
-  fck: number,
-  options: HookOptions,
-): HookResult {
+// 현장 표는 기본정착길이 계수 0.25로 작성돼 있다. 현행 KDS 14 20 52
+// 식 (4.1-4)의 0.24보다 약 4% 길어서 현장 표 쪽을 따른다.
+export function hook(d: number, fy: number, fck: number, options: HookOptions) {
   const db = diameters[d] ?? d;
   const root = Math.sqrt(fck);
-  const lhb = (0.24 * db * fy) / root;
-  // fy 550MPa 초과 철근은 0.8 보정 불가 (4.1.5(6))
+  // fy 550MPa 초과 철근은 0.8 보정 불가 (KDS 14 20 52 4.1.5(6))
   const tiesAllowed = fy <= 550;
-  const coverOk = options.cover && d <= 35;
-  const tiesOk = options.ties && tiesAllowed && d <= 35;
-  const factor = (coverOk ? 0.7 : 1) * (tiesOk ? 0.8 : 1);
-  const ldhRaw = lhb * factor;
+  const ties = options.ties && tiesAllowed;
+  const factor = (options.cover ? 0.7 : 1) * (ties ? 0.8 : 1);
+  const base = (db * fy) / root;
+  const raw = 0.25 * base * factor;
   const min = Math.max(8 * db, 150);
-  const ldh = Math.ceil(Math.max(ldhRaw, min) / 10 - 1e-9) * 10;
-  const used = [coverOk && '피복 0.7', tiesOk && `띠철근 0.8`].filter(Boolean);
+  const table = options.cover ? hookCoverTable : hookTable;
+  const site = ties
+    ? undefined
+    : table[fy]?.[tableStrengths.indexOf(fck)]?.[sizes.indexOf(d)];
 
-  return {
-    lhb,
-    factor,
-    ldhRaw,
-    ldh,
-    tiesAllowed,
-    steps: [
-      {
-        label: '입력',
-        text: `db = ${f(db, 2)}mm, fy = ${fy}MPa, fck = ${fck}MPa, √fck = ${f(root, 3)}`,
-      },
-      {
-        label: '기본정착길이',
-        text: `lhb = 0.24·β·db·fy/(λ√fck) = 0.24 × ${f(db, 2)} × ${fy} / ${f(root, 3)} = ${f(lhb)}mm`,
-      },
-      {
-        label: '보정계수',
-        text: used.length
-          ? `${used.join(' × ')} = ${f(factor, 2)} → ${f(ldhRaw)}mm`
-          : '적용 안 함 (1.0)',
-      },
-      {
-        label: '정착길이',
-        text: `최소 max(8db = ${f(8 * db)}, 150) = ${f(min)}mm → ldh = ${ldh}mm (10mm 올림)`,
-      },
-    ],
-  };
+  const steps: Step[] = [
+    {
+      label: '기본 lhb',
+      text: `0.25·db·fy/√fck = 0.25 × ${f(db, 2)} × ${fy} / ${f(root, 3)} = ${f(0.25 * base)}mm`,
+    },
+    {
+      label: '갈고리 ldh',
+      text: `${f(0.25 * base)} × ${f(factor, 2)} = ${f(raw)}mm (최소 ${f(min)}mm)`,
+    },
+    {
+      label: '참고',
+      text: `현행 KDS 계수 0.24로 계산하면 ${f(ceil(0.24 * base * factor, min))}mm`,
+    },
+  ];
+
+  return { ldh: length(ceil(raw, min), site), tiesAllowed, steps };
 }

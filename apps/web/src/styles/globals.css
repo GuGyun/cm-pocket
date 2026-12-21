@@ -1635,6 +1635,14 @@ section[data-v='cad'].on {
   color: var(--sub);
 }
 
+.rbnums em.rbwarn {
+  color: light-dark(#d22030, #ff8a8a);
+}
+
+.rbres .foot {
+  margin-bottom: 12px;
+}
+
 .rbsteps,
 .rbnote {
   margin: 0;
