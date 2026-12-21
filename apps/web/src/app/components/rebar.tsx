@@ -4,6 +4,7 @@ import { Segments } from '~/app/components/segments';
 import {
   calculate,
   grades,
+  hook,
   type Member,
   mark,
   members,
@@ -22,11 +23,30 @@ interface Saved {
   grade: string;
   fck: number;
   top: boolean;
+  mode: 'hook' | 'straight';
+  angle: 90 | 180;
+  cover: boolean;
+  ties: boolean;
 }
+
+const defaults: Saved = {
+  member: 4,
+  d: 22,
+  grade: 'SD600',
+  fck: 27,
+  top: false,
+  mode: 'hook',
+  angle: 90,
+  cover: false,
+  ties: false,
+};
 
 function load(): Saved {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? '') as Saved;
+    const saved = {
+      ...defaults,
+      ...(JSON.parse(localStorage.getItem(KEY) ?? '') as Partial<Saved>),
+    };
 
     if (members[saved.member] && sizes.includes(saved.d)) {
       return saved;
@@ -35,7 +55,7 @@ function load(): Saved {
     // 처음 열 때는 기본값
   }
 
-  return { member: 4, d: 22, grade: 'SD600', fck: 27, top: false };
+  return defaults;
 }
 
 function SiteNote({ site, calc }: { site?: number; calc: number }) {
@@ -60,6 +80,15 @@ export function Rebar() {
   const member = members[state.member] ?? fallback;
   const fy = grades.find((g) => g.name === state.grade)?.fy ?? 600;
   const result = calculate(member.rule, state.top, state.d, fy, state.fck);
+  const hooked = state.mode === 'hook';
+  const hookResult = hook(state.d, fy, state.fck, state);
+  const lap = result.steps.at(-1);
+  const steps = hooked
+    ? [
+        ...hookResult.steps,
+        ...(lap ? [{ label: '이음길이(직선 ld 기준)', text: lap.text }] : []),
+      ]
+    : result.steps;
 
   const update = (next: Partial<Saved>) => {
     const merged = { ...state, ...next };
@@ -81,6 +110,22 @@ export function Rebar() {
     <div className="rebar">
       <div className="group">
         <h2 className="cap">조건</h2>
+
+        <div className="cellrow">
+          <span>정착</span>
+          <Segments
+            label="정착 방식"
+            id="rbMode"
+            value={state.mode}
+            onSelect={(v) =>
+              update({ mode: v === 'straight' ? 'straight' : 'hook' })
+            }
+            options={[
+              ['hook', '표준갈고리'],
+              ['straight', '직선'],
+            ]}
+          />
+        </div>
 
         <div className="cellrow">
           <label htmlFor="rbMember">부재</label>
@@ -165,9 +210,64 @@ export function Rebar() {
           />
         </div>
 
+        {hooked && (
+          <>
+            <div className="cellrow">
+              <span>갈고리</span>
+              <Segments
+                label="갈고리 각도"
+                id="rbAngle"
+                value={String(state.angle)}
+                onSelect={(v) => update({ angle: v === '180' ? 180 : 90 })}
+                options={[
+                  ['90', '90°'],
+                  ['180', '180°'],
+                ]}
+              />
+            </div>
+
+            <div className="cellrow">
+              <span>측면 피복</span>
+              <Segments
+                label="측면 피복"
+                id="rbCover"
+                value={state.cover ? 'y' : 'n'}
+                onSelect={(v) => update({ cover: v === 'y' })}
+                options={[
+                  ['n', '70 미만'],
+                  ['y', '70 이상 ×0.7'],
+                ]}
+              />
+            </div>
+
+            <div className="cellrow">
+              <span>띠철근</span>
+              <Segments
+                label="띠철근·스터럽"
+                id="rbTies"
+                value={state.ties && hookResult.tiesAllowed ? 'y' : 'n'}
+                onSelect={(v) => update({ ties: v === 'y' })}
+                options={[
+                  ['n', '없음'],
+                  ['y', '3db 이하 ×0.8'],
+                ]}
+              />
+            </div>
+
+            {!hookResult.tiesAllowed && (
+              <p className="foot">
+                fy 550MPa 초과 철근(SD600)은 띠철근 보정 0.8을 쓸 수 없어요.
+              </p>
+            )}
+          </>
+        )}
+
         <p className="foot">
           부재를 고르면 현장 구조일반사항의 fck·상부근 여부가 기본값으로
-          들어가요. 계산식: {rules[member.rule]}
+          들어가요.{' '}
+          {hooked
+            ? '이음길이는 직선 정착 기준이고, 상부근 계수는 이음에만 적용돼요.'
+            : `계산식: ${rules[member.rule]}`}
         </p>
       </div>
 
@@ -178,12 +278,14 @@ export function Rebar() {
 
         <div className="rbnums">
           <div>
-            <span>정착길이 ld</span>
+            <span>
+              {hooked ? `정착길이 ldh (${state.angle}° 갈고리)` : '정착길이 ld'}
+            </span>
             <b>
-              {result.ld.toLocaleString('ko-KR')}
+              {(hooked ? hookResult.ldh : result.ld).toLocaleString('ko-KR')}
               <small>mm</small>
             </b>
-            <SiteNote site={siteLd} calc={result.ld} />
+            {!hooked && <SiteNote site={siteLd} calc={result.ld} />}
           </div>
           <div>
             <span>이음길이 (B급)</span>
@@ -196,7 +298,7 @@ export function Rebar() {
         </div>
 
         <ol className="rbsteps">
-          {result.steps.map((s) => (
+          {steps.map((s) => (
             <li key={s.label}>
               <b>{s.label}</b> {s.text}
             </li>
@@ -207,6 +309,25 @@ export function Rebar() {
       <div className="group">
         <h2 className="cap">기준</h2>
         <ul className="rbnote">
+          {hooked && (
+            <>
+              <li>
+                표준갈고리(KDS 14 20 52 4.1.5): ldh = lhb × 보정계수, lhb =
+                0.24·β·db·fy/(λ√fck). 8db 이상, 150mm 이상.
+              </li>
+              <li>
+                보정계수(D35 이하): ① 갈고리 평면에 수직인 측면 피복 70mm 이상,
+                90°는 갈고리 넘어선 부분 피복 50mm 이상이면 0.7. ②·③ ldh 구간을
+                3db 이하 간격 띠철근·스터럽으로 둘러싸면 0.8. 첫 띠철근은 구부린
+                부분 바깥면에서 2db 이내. fy 550MPa 초과 철근과, 불연속단에서
+                피복 70mm 미만인 경우는 0.8 적용 불가.
+              </li>
+              <li>
+                소요철근량 초과 배치 보정(As소요/As배치)은 넣지 않았어요.
+                갈고리는 압축 정착에는 효과가 없어요.
+              </li>
+            </>
+          )}
           <li>
             KDS 14 20 52 인장 이형철근 정착·겹침이음. 도막 없는 철근(β = 1),
             보통중량 콘크리트(λ = 1), 횡방향 철근 지수 Ktr = 0으로 계산해요.

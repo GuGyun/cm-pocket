@@ -205,3 +205,69 @@ export function calculate(
 
   return { db, ldRaw, ld, lsA, lsB, steps };
 }
+
+export interface HookOptions {
+  angle: 90 | 180;
+  // ① 측면 피복 70mm 이상 (90°는 갈고리 넘어선 부분 피복 50mm 이상)
+  cover: boolean;
+  // ②·③ 띠철근·스터럽으로 3db 이하 간격 둘러쌈
+  ties: boolean;
+}
+
+export interface HookResult {
+  lhb: number;
+  factor: number;
+  ldhRaw: number;
+  ldh: number;
+  tiesAllowed: boolean;
+  steps: Step[];
+}
+
+// KDS 14 20 52 4.1.5 표준갈고리를 갖는 인장 이형철근 (β = 1, λ = 1)
+export function hook(
+  d: number,
+  fy: number,
+  fck: number,
+  options: HookOptions,
+): HookResult {
+  const db = diameters[d] ?? d;
+  const root = Math.sqrt(fck);
+  const lhb = (0.24 * db * fy) / root;
+  // fy 550MPa 초과 철근은 0.8 보정 불가 (4.1.5(6))
+  const tiesAllowed = fy <= 550;
+  const coverOk = options.cover && d <= 35;
+  const tiesOk = options.ties && tiesAllowed && d <= 35;
+  const factor = (coverOk ? 0.7 : 1) * (tiesOk ? 0.8 : 1);
+  const ldhRaw = lhb * factor;
+  const min = Math.max(8 * db, 150);
+  const ldh = Math.ceil(Math.max(ldhRaw, min) / 10 - 1e-9) * 10;
+  const used = [coverOk && '피복 0.7', tiesOk && `띠철근 0.8`].filter(Boolean);
+
+  return {
+    lhb,
+    factor,
+    ldhRaw,
+    ldh,
+    tiesAllowed,
+    steps: [
+      {
+        label: '입력',
+        text: `db = ${f(db, 2)}mm, fy = ${fy}MPa, fck = ${fck}MPa, √fck = ${f(root, 3)}`,
+      },
+      {
+        label: '기본정착길이',
+        text: `lhb = 0.24·β·db·fy/(λ√fck) = 0.24 × ${f(db, 2)} × ${fy} / ${f(root, 3)} = ${f(lhb)}mm`,
+      },
+      {
+        label: '보정계수',
+        text: used.length
+          ? `${used.join(' × ')} = ${f(factor, 2)} → ${f(ldhRaw)}mm`
+          : '적용 안 함 (1.0)',
+      },
+      {
+        label: '정착길이',
+        text: `최소 max(8db = ${f(8 * db)}, 150) = ${f(min)}mm → ldh = ${ldh}mm (10mm 올림)`,
+      },
+    ],
+  };
+}
