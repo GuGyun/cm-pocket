@@ -51,6 +51,8 @@ h2.cap{font-size:13px;font-weight:400;color:var(--sub);text-transform:none;margi
 .qchips button{flex:none;border:0;background:var(--fill);color:var(--ink);border-radius:999px;padding:7px 14px;font:500 15px var(--sf);min-height:36px;white-space:nowrap}
 .qchips button[aria-pressed=true]{background:var(--acc);color:#fff}
 .qchips button i{font-style:normal;margin-left:6px;opacity:.7}
+.qchips .qadd{background:transparent;color:var(--acc);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.qchips .qin{flex:none;width:11em;border:0;border-radius:999px;padding:7px 14px;font:500 16px var(--sf);min-height:36px;background:var(--cell);color:var(--ink);outline:2px solid var(--acc);outline-offset:-2px}
 .qchips em{font-style:normal;color:var(--sub);font-size:15px;padding:8px 0}
 .cellrow:focus-within>label{color:var(--acc)}
 .cellrow .seg{margin:7px 16px 7px 0}
@@ -401,15 +403,29 @@ let Q={site:[],work:['가설공사(비계)','거푸집·동바리','철근공사
 try{const q=JSON.parse(localStorage.getItem(QK)||'null');if(q&&Array.isArray(q.site)&&Array.isArray(q.work))Q=q}catch{}
 for(const k in QF){const v=$(QF[k]).value.trim();if(v&&!Q[k].includes(v))Q[k].unshift(v)}
 const qSave=()=>{try{localStorage.setItem(QK,JSON.stringify(Q))}catch{}};
-function qRender(){for(const k in QF){const cur=$(QF[k]).value.trim(),box=$(k==='site'?'qSite':'qWork');
-  box.innerHTML=Q[k].length?Q[k].map((v,i)=>`<button type="button" data-k="${k}" data-i="${i}" aria-pressed="${!qEdit&&v===cur}">${esc(v)}${qEdit?'<i aria-label="지우기">✕</i>':''}</button>`).join(''):`<em>${k==='site'?'현장명':'공종'}을 적으면 여기에 저장됩니다</em>`}
+let qIn=null; // 편집 중인 칸 {k,i}  i=-1 은 새로 추가
+function qRender(){for(const k in QF){const cur=$(QF[k]).value.trim(),box=$(k==='site'?'qSite':'qWork');let h='';
+  Q[k].forEach((v,i)=>{if(qIn&&qIn.k===k&&qIn.i===i)h+=`<input class="qin" data-k="${k}" data-i="${i}" value="${esc(v)}" enterkeyhint="done">`;
+    else h+=`<button type="button" data-k="${k}" data-i="${i}" aria-pressed="${!qEdit&&v===cur}">${esc(v)}${qEdit?'<i data-act="del" aria-label="지우기">✕</i>':''}</button>`});
+  if(qEdit)h=(qIn&&qIn.k===k&&qIn.i===-1?`<input class="qin" data-k="${k}" data-i="-1" placeholder="${k==='site'?'현장명':'공종'} 입력" enterkeyhint="done">`:`<button type="button" class="qadd" data-k="${k}" data-act="add">＋ 추가</button>`)+h;
+  else if(!Q[k].length)h=`<em>${k==='site'?'현장명':'공종'}을 적으면 여기에 저장됩니다</em>`;
+  box.innerHTML=h;const inp=box.querySelector('.qin');if(inp){inp.focus();if(qIn.i>=0)inp.select();inp.scrollIntoView({block:'nearest',inline:'nearest'})}else if(qEdit)box.scrollLeft=0}
   $('qEdit').textContent=qEdit?'완료':'편집'}
 function qAdd(k){const v=$(QF[k]).value.trim();if(!v)return;Q[k]=[v,...Q[k].filter(x=>x!==v)].slice(0,20);qSave();qRender()}
-for(const k in QF){$(QF[k]).addEventListener('change',()=>qAdd(k));$(QF[k]).addEventListener('input',qRender)}
-document.querySelectorAll('.qchips').forEach(b=>b.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const k=t.dataset.k,i=+t.dataset.i;
-  if(qEdit){Q[k].splice(i,1);qSave();qRender();return}
-  const el=$(QF[k]);el.value=Q[k][i];el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}));
-$('qEdit').addEventListener('click',()=>{qEdit=!qEdit;qRender()});
+function qCommit(inp){if(!qIn)return;const {k,i}=qIn,v=inp.value.trim();qIn=null;
+  if(i===-1){if(v&&!Q[k].includes(v))Q[k].unshift(v)}
+  else{const old=Q[k][i];if(v&&v!==old){Q[k][i]=v;Q[k]=Q[k].filter((x,j)=>j===i||x!==v);const el=$(QF[k]);if(el.value.trim()===old){el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}))}}}
+  qSave();qRender()}
+for(const k in QF){$(QF[k]).addEventListener('change',()=>qAdd(k));$(QF[k]).addEventListener('input',()=>{if(!qIn)qRender()})}
+document.querySelectorAll('.qchips').forEach(b=>{
+  b.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const k=t.dataset.k,i=+t.dataset.i;
+    if(t.dataset.act==='add'){qIn={k,i:-1};qRender();return}
+    if(qEdit){if(e.target.closest('[data-act=del]')){Q[k].splice(i,1);qSave();qRender()}else{qIn={k,i};qRender()}return}
+    const el=$(QF[k]);el.value=Q[k][i];el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))});
+  b.addEventListener('keydown',e=>{if(e.target.classList.contains('qin')){if(e.key==='Enter'){e.preventDefault();e.target.blur()}else if(e.key==='Escape'){qIn=null;qRender()}}});
+  b.addEventListener('focusout',e=>{if(e.target.classList.contains('qin'))qCommit(e.target)});
+});
+$('qEdit').addEventListener('click',()=>{qIn=null;qEdit=!qEdit;qRender()});
 qRender();
 const dateText=()=>{const v=$('bDate').value;return v?v.replace(/-/g,'.'):''};
 
