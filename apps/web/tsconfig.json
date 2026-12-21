@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "lib": ["dom", "dom.iterable", "ES2022", "webworker"],
+    "types": ["vite/client", "node"],
+    "jsx": "react-jsx",
+    "incremental": true,
+    "paths": { "~/*": ["./src/*"] }
+  },
+  "include": ["src", "scripts", "vite.config.ts"],
+  "exclude": ["node_modules", "public", ".tanstack", "dist"]
+}

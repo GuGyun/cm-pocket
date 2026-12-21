@@ -1,0 +1,5 @@
+/assets/** linguist-generated=true
+/index.html linguist-generated=true
+/sw.js linguist-generated=true
+/apps/web/src/routeTree.gen.ts linguist-generated=true
+/dwg/** linguist-vendored=true

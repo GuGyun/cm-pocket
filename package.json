@@ -1,0 +1,34 @@
+{
+  "name": "gamri-sucheop",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @gamri/web build",
+    "check": "pnpm lint && pnpm typecheck && pnpm knip",
+    "check:ci": "pnpm format:check && pnpm lint && pnpm typecheck",
+    "dev": "pnpm --filter @gamri/web dev",
+    "preview": "pnpm --filter @gamri/web preview",
+    "fix": "ultracite fix",
+    "fmt": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "knip": "knip",
+    "lint": "oxlint .",
+    "lint:fix": "oxlint . --fix",
+    "typecheck": "tsc --noEmit && pnpm -r typecheck",
+    "build:pages": "pnpm build && node apps/web/scripts/sync-pages.mjs",
+    "prepare": "lefthook install"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "@types/node": "^24.19.2",
+    "knip": "^6.45.1",
+    "lefthook": "^2.2.2",
+    "oxfmt": "^0.79.0",
+    "oxlint": "^1.94.0",
+    "typescript": "^7.0.2",
+    "ultracite": "^8.2.1"
+  },
+  "packageManager": "pnpm@11.2.0"
+}
