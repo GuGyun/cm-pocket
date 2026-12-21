@@ -1,6 +1,7 @@
 /* 감리 수첩 - 도면 보기 + 길이 측정 (DXF 직접 해석, 외부 라이브러리 없음) */
-(function(){
+export function mountCad(signal){
 const $=id=>document.getElementById(id);
+const listen=(target,event,handler,options)=>target.addEventListener(event,handler,{...options,signal});
 const ACI=['#000','#ff0000','#ffff00','#00ff00','#00ffff','#0000ff','#ff00ff','#ffffff','#808080','#c0c0c0'];
 function aci(c){
   if(c==null||c<0)return '#ffffff';
@@ -414,9 +415,9 @@ function showResult(){
 }
 // 입력
 const ptrs=new Map();let gest=null,downT=0,moved=false,start=[0,0];
-cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);if(ptrs.size===1){moved=false;start=[e.offsetX,e.offsetY]}else moved=true;downT=Date.now();gest=null;
+listen(cv,'pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);if(ptrs.size===1){moved=false;start=[e.offsetX,e.offsetY]}else moved=true;downT=Date.now();gest=null;
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];gest={d:Math.hypot(a[0]-b[0],a[1]-b[1]),cx:(a[0]+b[0])/2,cy:(a[1]+b[1])/2,s:view.s,tx:view.tx,ty:view.ty}}});
-cv.addEventListener('pointermove',e=>{
+listen(cv,'pointermove',e=>{
   if(!ptrs.has(e.pointerId)){if(e.pointerType==='mouse'&&measure&&G){hover=snapAt(e.offsetX,e.offsetY);draw()}return}
   const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);
   if(ptrs.size===2&&gest){const [a,b]=[...ptrs.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]),cx=(a[0]+b[0])/2,cy=(a[1]+b[1])/2,k=d/gest.d;
@@ -428,27 +429,29 @@ const up=e=>{if(!ptrs.has(e.pointerId))return;const wasSingle=ptrs.size===1;ptrs
   if(wasSingle&&!moved&&Date.now()-downT<500&&measure&&G){const p=snapAt(e.offsetX,e.offsetY,e.pointerType!=='mouse');
     if(pts.length===0){pts=[p];hover=p[2]!=null?p:null}else{const a=pts[0];results.push({a,b:p,len:Math.hypot(p[0]-a[0],p[1]-a[1])});if(results.length>6)results.shift();pts=[];hover=p[2]!=null?p:null}
     showResult();draw()}};
-cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);gest=null});
-cv.addEventListener('wheel',e=>{e.preventDefault();const k=Math.exp(-e.deltaY*.0015);view.tx=e.offsetX-(e.offsetX-view.tx)*k;view.ty=e.offsetY-(e.offsetY-view.ty)*k;view.s*=k;draw()},{passive:false});
-$('cadFit').addEventListener('click',()=>fit());
-$('cadClear').addEventListener('click',()=>{pts=[];results=[];hover=null;showResult();draw()});
-$('cadMeasure').addEventListener('click',()=>{measure=!measure;$('cadMeasure').setAttribute('aria-pressed',measure);pts=[];hover=null;showResult();draw()});
-$('cadOrtho').addEventListener('click',()=>{orthoOn=!orthoOn;$('cadOrtho').setAttribute('aria-pressed',orthoOn);hover=null;showResult();draw()});
-$('cadSnap').addEventListener('click',()=>{snapOn=!snapOn;$('cadSnap').setAttribute('aria-pressed',snapOn)});
-$('cadFile').addEventListener('change',async e=>{
+listen(cv,'pointerup',up);listen(cv,'pointercancel',e=>{ptrs.delete(e.pointerId);gest=null});
+listen(cv,'wheel',e=>{e.preventDefault();const k=Math.exp(-e.deltaY*.0015);view.tx=e.offsetX-(e.offsetX-view.tx)*k;view.ty=e.offsetY-(e.offsetY-view.ty)*k;view.s*=k;draw()},{passive:false});
+listen($('cadFit'),'click',()=>fit());
+listen($('cadClear'),'click',()=>{pts=[];results=[];hover=null;showResult();draw()});
+listen($('cadMeasure'),'click',()=>{measure=!measure;$('cadMeasure').setAttribute('aria-pressed',measure);pts=[];hover=null;showResult();draw()});
+listen($('cadOrtho'),'click',()=>{orthoOn=!orthoOn;$('cadOrtho').setAttribute('aria-pressed',orthoOn);hover=null;showResult();draw()});
+listen($('cadSnap'),'click',()=>{snapOn=!snapOn;$('cadSnap').setAttribute('aria-pressed',snapOn)});
+listen($('cadFile'),'change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   const st=$('cadSt');
   st.textContent='도면을 읽는 중… ('+(f.size/1048576).toFixed(1)+'MB)';
   await new Promise(r=>setTimeout(r,30));
   try{
     const t0=performance.now(),buf=await f.arrayBuffer(),head=new TextDecoder('latin1').decode(new Uint8Array(buf,0,Math.min(6,buf.byteLength)));
-    const D=/^AC10\d\d/.test(head)||/\.dwg$/i.test(f.name)?await readDWG(buf,st):parseDXF(decode(buf));G=build(D);
-    if(!G.count&&!G.texts.length)throw new Error('그릴 수 있는 도형이 없습니다');
-    pts=[];results=[];hover=null;$('cadName').textContent=f.name;$('cadEmpty').hidden=true;$('cadTools').hidden=false;
+    const D=/^AC10\d\d/.test(head)||/\.dwg$/i.test(f.name)?await readDWG(buf,st):parseDXF(decode(buf));const next=build(D);
+    if(!next.count&&!next.texts.length)throw new Error('그릴 수 있는 도형이 없습니다');
+    G=next;pts=[];results=[];hover=null;$('cadName').textContent=f.name;$('cadEmpty').hidden=true;$('cadTools').hidden=false;
     const u=(UNITS[G.units]||UNITS[0])[1];st.textContent=`도형 ${G.count.toLocaleString()}개 · 글자 ${G.texts.length.toLocaleString()}개 · 단위 ${u} · ${Math.round(performance.now()-t0)}ms`;
     resize();fit();showResult();
   }catch(err){st.textContent='도면을 읽지 못했습니다: '+(err.message||err)}
 });
-new ResizeObserver(()=>{if(cv.offsetParent){const had=cv.width;resize();if(!had&&G)fit()}}).observe(cv);
+const observer=new ResizeObserver(()=>{if(cv.offsetParent){const had=cv.width;resize();if(!had&&G)fit()}});
+observer.observe(cv);
+signal.addEventListener('abort',()=>{observer.disconnect();cancelAnimationFrame(raf);delete window.cadDebug},{once:true});
 window.cadDebug={parseDXF,build,get:()=>G,view,fit,snapAt,setHover:h=>{hover=h;draw()}};
-})();
+}
