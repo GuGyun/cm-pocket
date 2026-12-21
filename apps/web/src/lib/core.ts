@@ -1,13 +1,15 @@
 const LAW = 'https://www.law.go.kr/법령/';
 
-export const core: {
+interface CoreNote {
   c: string;
   t: string;
   s: string;
   l?: string;
   b: string[];
   m?: string;
-}[] = [
+}
+
+const notes: CoreNote[] = [
   {
     c: '비계',
     t: '비계의 점검 및 보수',
@@ -650,3 +652,67 @@ export const core: {
     ],
   },
 ];
+
+// 법령 위계 순서: 법률 → 시행령 → 시행규칙 → 행정규칙 → 설계·시공기준 → 여러 근거를 묶은 요약
+const LAW_ORDER = [
+  '주택법',
+  '주택법 시행령',
+  '건설기술 진흥법 시행령',
+  '산업안전보건기준에 관한 규칙',
+  '주택건설공사 감리업무 세부기준',
+  'KCS 14 20 12',
+  'KCS 14 20 40',
+];
+
+/** 근거(s)에서 법령 이름을 뽑는다. 근거가 여러 법령에 걸친 요약은 '종합 정리'. */
+export function lawOf(s: string) {
+  if (s.includes('요약')) {
+    return '종합 정리';
+  }
+  const kcs = /^KCS \d+ \d+ \d+/u.exec(s);
+  if (kcs) {
+    return kcs[0];
+  }
+  return s.replace(/\s*제\d.*$/u, '').trim();
+}
+
+function rank(s: string) {
+  const i = LAW_ORDER.indexOf(lawOf(s));
+  return i === -1 ? LAW_ORDER.length + (lawOf(s) === '종합 정리' ? 1 : 0) : i;
+}
+
+/** 조문 번호(제58조의2 → [58, 2]) 또는 KCS 절 번호(표 3.3-1 → [3, 3, 1]) */
+function numbers(s: string) {
+  const art = /제(?<no>\d+)조(?:의(?<sub>\d+))?/u.exec(s);
+  if (art) {
+    return [Number(art.groups?.no), Number(art.groups?.sub ?? 0)];
+  }
+  const rest = s.replace(/^KCS \d+ \d+ \d+/u, '');
+  return (rest.match(/\d+/gu) ?? []).map(Number);
+}
+
+function compare(a: CoreNote, b: CoreNote) {
+  const r = rank(a.s) - rank(b.s);
+  if (r) {
+    return r;
+  }
+  const law = lawOf(a.s).localeCompare(lawOf(b.s), 'ko');
+  if (law) {
+    return law;
+  }
+  const x = numbers(a.s);
+  const y = numbers(b.s);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1);
+    if (d) {
+      return d;
+    }
+  }
+  return 0;
+}
+
+/** 분류 칩 순서는 원래 작성 순서를 따른다. */
+export const coreCategories = [...new Set(notes.map((h) => h.c))];
+
+/** 핵심 정리: 법령별, 조문 번호 순 */
+export const core = [...notes].sort(compare);

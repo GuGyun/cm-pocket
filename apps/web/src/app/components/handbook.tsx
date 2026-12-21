@@ -1,9 +1,9 @@
 import { MagnifyingGlassIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
-import { useDeferredValue, useState } from 'react';
+import { Fragment, useDeferredValue, useState } from 'react';
 
 import { Segments } from '~/app/components/segments';
-import { core } from '~/lib/core';
+import { core, coreCategories, lawOf } from '~/lib/core';
 import { type Article, groups, lawsQuery } from '~/lib/laws';
 
 export type Selection = { article: Article } | { title: string };
@@ -106,36 +106,41 @@ function Notes({ category, terms }: { category: string; terms: string[] }) {
       </div>
 
       <div id="list">
-        {notes.map((h) => (
-          <article key={h.t} className="card">
-            <h3>
-              <Highlight terms={terms} text={h.t} />
-            </h3>
-            <div className="src">
-              {h.l ? (
-                <a href={h.l} target="_blank" rel="noopener noreferrer">
-                  <Highlight terms={terms} text={h.s} />
-                </a>
-              ) : (
-                h.s
-              )}{' '}
-              · {h.c}
-            </div>
-
-            <ul>
-              {h.b.map((line) => (
-                <li key={line}>
-                  <Highlight terms={terms} text={line} />
-                </li>
-              ))}
-            </ul>
-
-            {h.m && (
-              <div className="memo">
-                <b>실무 메모</b> <Highlight terms={terms} text={h.m} />
-              </div>
+        {notes.map((h, i) => (
+          <Fragment key={h.t}>
+            {lawOf(notes[i - 1]?.s ?? '') !== lawOf(h.s) && (
+              <h2 className="lawhead">{lawOf(h.s)}</h2>
             )}
-          </article>
+            <article className="card">
+              <h3>
+                <Highlight terms={terms} text={h.t} />
+              </h3>
+              <div className="src">
+                {h.l ? (
+                  <a href={h.l} target="_blank" rel="noopener noreferrer">
+                    <Highlight terms={terms} text={h.s} />
+                  </a>
+                ) : (
+                  h.s
+                )}{' '}
+                · {h.c}
+              </div>
+
+              <ul>
+                {h.b.map((line) => (
+                  <li key={line}>
+                    <Highlight terms={terms} text={line} />
+                  </li>
+                ))}
+              </ul>
+
+              {h.m && (
+                <div className="memo">
+                  <b>실무 메모</b> <Highlight terms={terms} text={h.m} />
+                </div>
+              )}
+            </article>
+          </Fragment>
         ))}
 
         {notes.length === 0 && (
@@ -294,7 +299,7 @@ export function Handbook({ selection }: { selection?: Selection }) {
 
   const categories = full
     ? groups.map(([name]) => name)
-    : ['전체', ...new Set(core.map((h) => h.c))];
+    : ['전체', ...coreCategories];
 
   return (
     <>
