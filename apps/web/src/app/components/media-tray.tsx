@@ -74,6 +74,10 @@ function Preview({
   );
 }
 
+function isAndroid() {
+  return /Android/iu.test(navigator.userAgent);
+}
+
 export function MediaTray({
   board,
   reset,
@@ -171,9 +175,11 @@ export function MediaTray({
       setOutput({
         board,
         files,
-        downloads: navigator.canShare?.({ files })
-          ? []
-          : files.map((file) => URL.createObjectURL(file)),
+        // 안드로이드 공유 창에는 '갤러리에 저장'이 없어서 내려받기(다운로드 폴더 → 갤러리)로 저장한다.
+        downloads:
+          isAndroid() || !navigator.canShare?.({ files })
+            ? files.map((file) => URL.createObjectURL(file))
+            : [],
       });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '저장 실패');
@@ -183,6 +189,18 @@ export function MediaTray({
   }
 
   const files = output?.board === board ? output.files : [];
+
+  function download() {
+    for (const [i, file] of files.entries()) {
+      const a = document.createElement('a');
+      a.href = output?.downloads[i] ?? '';
+      a.download = file.name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+    }
+    setStatus('다운로드 폴더에 저장했어요. 갤러리 앱에서 볼 수 있어요.');
+  }
 
   async function share() {
     try {
@@ -308,16 +326,30 @@ export function MediaTray({
         {status}
         {files.length > 0 &&
           (output?.downloads.length ? (
-            files.map((file, i) => (
-              <a
-                href={output.downloads[i]}
-                key={file.name}
-                className="block"
-                download={file.name}
+            <>
+              <button
+                type="button"
+                className="btn pri w-full"
+                onClick={download}
               >
-                {file.name} 저장
-              </a>
-            ))
+                갤러리에 저장 ({files.length}개)
+              </button>
+              {files.map((file, i) => (
+                <a
+                  href={output.downloads[i]}
+                  key={file.name}
+                  className="block"
+                  download={file.name}
+                >
+                  {file.name} 다시 받기
+                </a>
+              ))}
+              {navigator.canShare?.({ files }) && (
+                <button type="button" className="btn w-full" onClick={share}>
+                  다른 앱으로 공유
+                </button>
+              )}
+            </>
           ) : (
             <>
               <button type="button" className="btn pri w-full" onClick={share}>
