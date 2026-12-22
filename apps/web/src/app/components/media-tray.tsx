@@ -74,8 +74,14 @@ function Preview({
   );
 }
 
-function isAndroid() {
-  return /Android/iu.test(navigator.userAgent);
+// 아이폰·아이패드는 웹에서 사진 앱에 바로 쓸 수 없어 공유 창을 거친다.
+// 그 밖의 기기는 내려받으면 다운로드 폴더를 거쳐 갤러리에 보인다.
+function savesByShare(files: File[]) {
+  const apple =
+    /iPhone|iPad|iPod/u.test(navigator.userAgent) ||
+    (/Macintosh/u.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+  return apple && Boolean(navigator.canShare?.({ files }));
 }
 
 export function MediaTray({
@@ -172,15 +178,16 @@ export function MediaTray({
       }
 
       setStatus('');
-      setOutput({
-        board,
-        files,
-        // 안드로이드 공유 창에는 '갤러리에 저장'이 없어서 내려받기(다운로드 폴더 → 갤러리)로 저장한다.
-        downloads:
-          isAndroid() || !navigator.canShare?.({ files })
-            ? files.map((file) => URL.createObjectURL(file))
-            : [],
-      });
+
+      if (savesByShare(files)) {
+        setOutput({ board, files, downloads: [] });
+        // 공유 창이 응답하지 않아도 화면이 잠기지 않게 기다리지 않는다
+        share(files);
+      } else {
+        const downloads = files.map((file) => URL.createObjectURL(file));
+        setOutput({ board, files, downloads });
+        download(files, downloads);
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '저장 실패');
     } finally {
@@ -190,25 +197,31 @@ export function MediaTray({
 
   const files = output?.board === board ? output.files : [];
 
-  function download() {
-    for (const [i, file] of files.entries()) {
+  function download(list: File[], urls: string[]) {
+    for (const [i, file] of list.entries()) {
       const a = document.createElement('a');
-      a.href = output?.downloads[i] ?? '';
+      a.href = urls[i] ?? '';
       a.download = file.name;
       document.body.append(a);
       a.click();
       a.remove();
     }
-    setStatus('다운로드 폴더에 저장했어요. 갤러리 앱에서 볼 수 있어요.');
+    setStatus('다운로드 폴더에 저장했어요. 휴대폰은 갤러리 앱에서도 보여요.');
   }
 
-  async function share() {
+  async function share(list: File[]) {
     try {
-      await navigator.share({ files });
-      setStatus('공유 창에서 선택한 앱을 확인해 주세요.');
+      await navigator.share({ files: list });
+      setOutput(undefined);
+      setStatus('마쳤어요. 이미지 저장을 눌렀다면 사진 앱에 있어요.');
     } catch (error) {
-      if (!(error instanceof Error && error.name === 'AbortError')) {
-        setStatus('저장하지 못했습니다.');
+      const name = error instanceof Error ? error.name : '';
+
+      // 영상처럼 만드는 데 오래 걸리면 처음 누른 것이 무효가 되어 다시 눌러야 한다.
+      if (name === 'NotAllowedError') {
+        setStatus('준비됐어요. 아래 버튼을 한 번 더 눌러 주세요.');
+      } else {
+        setStatus(name === 'AbortError' ? '' : '저장하지 못했습니다.');
       }
     }
   }
@@ -327,13 +340,6 @@ export function MediaTray({
         {files.length > 0 &&
           (output?.downloads.length ? (
             <>
-              <button
-                type="button"
-                className="btn pri w-full"
-                onClick={download}
-              >
-                갤러리에 저장 ({files.length}개)
-              </button>
               {files.map((file, i) => (
                 <a
                   href={output.downloads[i]}
@@ -345,14 +351,23 @@ export function MediaTray({
                 </a>
               ))}
               {navigator.canShare?.({ files }) && (
-                <button type="button" className="btn w-full" onClick={share}>
+                <button
+                  type="button"
+                  className="btn w-full"
+                  onClick={() => share(files)}
+                >
                   다른 앱으로 공유
                 </button>
               )}
             </>
           ) : (
             <>
-              <button type="button" className="btn pri w-full" onClick={share}>
+              <button
+                type="button"
+                className="btn pri w-full"
+                disabled={busy}
+                onClick={() => share(files)}
+              >
                 사진 앱에 저장 ({files.length}개)
               </button>
               <div>공유 창에서 이미지 저장 또는 동영상 저장을 고르세요.</div>
