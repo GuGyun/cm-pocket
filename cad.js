@@ -1363,13 +1363,19 @@ export function mountCad(signal) {
   /* ---------- 화면 ---------- */
   let G = null,
     view = { s: 1, tx: 0, ty: 0 },
-    measure = true,
+    tool = 'measure', // 'measure' | 'line' | null
+    lines = [], // 사용자가 그린 선 { a, b, color }, a가 고정점
+    picked = null,
+    lineColor = '#ffffff',
     snapOn = true,
     orthoOn = false,
     pts = [],
     results = [],
     hover = null,
     dpr = 1;
+
+  // 사용자 선 두께(화면 px). 도면 선과 같은 기본 두께
+  const LINE_WIDTH = 1;
 
   const cv = $('cadCv'),
     ctx = cv.getContext('2d');
@@ -1535,6 +1541,32 @@ export function mountCad(signal) {
       }
     };
 
+    for (const l of lines) {
+      const [a, b] = toS(l.a[0], l.a[1]),
+        [c, d] = toS(l.b[0], l.b[1]);
+      ctx.strokeStyle = l.color;
+      ctx.lineWidth = LINE_WIDTH;
+      ctx.beginPath();
+      ctx.moveTo(a, b);
+      ctx.lineTo(c, d);
+      ctx.stroke();
+
+      if (l === picked) {
+        // 채운 점은 고정점, 빈 점은 길이를 바꿀 때 움직이는 점
+        ctx.strokeStyle = '#4da3ff';
+        ctx.lineWidth = 2;
+        ctx.fillStyle = '#4da3ff';
+        ctx.beginPath();
+        ctx.arc(a, b, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#16181d';
+        ctx.beginPath();
+        ctx.arc(c, d, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     results.forEach((m) => seg(m.a, m.b, fmt(m.len)));
 
     if (pts.length === 1 && orthoOn) {
@@ -1663,15 +1695,50 @@ export function mountCad(signal) {
     ];
   }
 
+  function segNear(ax, ay, bx, by, wx, wy) {
+    const dx = bx - ax,
+      dy = by - ay,
+      L2 = dx * dx + dy * dy;
+    let t = L2 ? ((wx - ax) * dx + (wy - ay) * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + dx * t,
+      py = ay + dy * t;
+
+    return {
+      ax,
+      ay,
+      bx,
+      by,
+      dx,
+      dy,
+      L2,
+      px,
+      py,
+      d: Math.hypot(px - wx, py - wy),
+    };
+  }
+
+  const lineNear = (l, wx, wy) =>
+    segNear(l.a[0], l.a[1], l.b[0], l.b[1], wx, wy);
+
+  // 사용자 선의 끝점과 중간점도 스냅 대상
+  const lineSnaps = () =>
+    lines.flatMap(({ a, b }) => [
+      [a[0], a[1], 0],
+      [b[0], b[1], 0],
+      [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 1],
+    ]);
+
   function nearSegs(wx, wy, R) {
+    const own = lines.map((l) => lineNear(l, wx, wy)).filter((q) => q.d <= R);
     const g = G.sg;
-    if (!g) return [];
+    if (!g) return own;
 
     const [i0, i1, j0, j1] = snapRange(g, wx, wy, R, 9);
-    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) return [];
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) return own;
 
     const seen = new Set(),
-      out = [];
+      out = own;
 
     for (let i = i0; i <= i1; i++)
       for (let j = j0; j <= j1; j++) {
@@ -1684,19 +1751,8 @@ export function mountCad(signal) {
           seen.add(v);
           const W = g.P[Math.floor(v / 65536)],
             k = (v % 65536) * 2,
-            ax = W[k],
-            ay = W[k + 1],
-            bx = W[k + 2],
-            by = W[k + 3],
-            dx = bx - ax,
-            dy = by - ay,
-            L2 = dx * dx + dy * dy;
-          let t = L2 ? ((wx - ax) * dx + (wy - ay) * dy) / L2 : 0;
-          t = Math.max(0, Math.min(1, t));
-          const px = ax + dx * t,
-            py = ay + dy * t,
-            d = Math.hypot(px - wx, py - wy);
-          if (d <= R) out.push({ ax, ay, bx, by, dx, dy, L2, px, py, d });
+            q = segNear(W[k], W[k + 1], W[k + 2], W[k + 3], wx, wy);
+          if (q.d <= R) out.push(q);
         }
       }
 
@@ -1743,6 +1799,21 @@ export function mountCad(signal) {
     }
 
     // 근처 끝점·중간점·중심에 맞춤 (직교선 위로 투영)
+    const align = (x, y, t) => {
+      if (Math.hypot(x - tx, y - ty) > R) return;
+      const d = Math.hypot(x - tx, y - ty) * view.s + SNAP_PEN[t] + 4;
+      if (d >= bs) return;
+      bs = d;
+      best = [
+        H ? x : fx,
+        H ? fy : y,
+        t,
+        Math.abs(H ? y - fy : x - fx) > 1e-9 ? 1 : 0,
+      ];
+    };
+
+    for (const q of lineSnaps()) align(...q);
+
     const g = G.grid,
       [i0, i1, j0, j1] = snapRange(g, tx, ty, R, 31);
 
@@ -1752,20 +1823,8 @@ export function mountCad(signal) {
           const a = g.m.get(i + ',' + j);
           if (!a) continue;
 
-          for (const k of a) {
-            const x = G.snaps[k * 3],
-              y = G.snaps[k * 3 + 1],
-              t = G.snaps[k * 3 + 2];
-            if (Math.hypot(x - tx, y - ty) > R) continue;
-
-            const px = H ? x : fx,
-              py = H ? fy : y;
-            const d = Math.hypot(x - tx, y - ty) * view.s + SNAP_PEN[t] + 4;
-            if (d < bs) {
-              bs = d;
-              best = [px, py, t, Math.abs(H ? y - fy : x - fx) > 1e-9 ? 1 : 0];
-            }
-          }
+          for (const k of a)
+            align(G.snaps[k * 3], G.snaps[k * 3 + 1], G.snaps[k * 3 + 2]);
         }
 
     return best || [ox, oy, 6];
@@ -1791,6 +1850,8 @@ export function mountCad(signal) {
         best = [x, y, t];
       }
     };
+
+    for (const q of lineSnaps()) cand(...q);
 
     // 끝점·중간점·중심 (저장된 점)
     const g = G.grid,
@@ -1839,13 +1900,43 @@ export function mountCad(signal) {
     return best || [wx, wy, null];
   }
 
+  const lineLength = ({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+  function showLine() {
+    $('cadLine').hidden = tool !== 'line' && !picked;
+    $('cadLineEdit').hidden = !picked;
+    $('cadLineUnit').textContent = (UNITS[G && G.units] || UNITS[0])[0];
+    $('cadLineLen').value = picked
+      ? String(Math.round(lineLength(picked) * 1000) / 1000)
+      : '';
+
+    const color = picked ? picked.color : lineColor;
+    $('cadWhite').setAttribute('aria-pressed', color === '#ffffff');
+    $('cadRed').setAttribute('aria-pressed', color === '#ff0000');
+  }
+
   function showResult() {
     const box = $('cadRes');
+    showLine();
+
+    if (picked) {
+      const { a, b } = picked;
+      box.innerHTML = `<b>${fmt(lineLength(picked))}</b><span>가로 ${fmt(Math.abs(b[0] - a[0]))} · 세로 ${fmt(Math.abs(b[1] - a[1]))} · 길이를 바꾸면 채운 점은 고정돼요</span>`;
+
+      return;
+    }
+
+    if (tool === 'line' && !pts.length) {
+      box.innerHTML =
+        '<span>두 점을 차례로 누르면 선이 생겨요. 선을 누르면 길이를 바꿀 수 있어요</span>';
+
+      return;
+    }
 
     if (!results.length && !pts.length) {
       box.innerHTML = G
         ? '<span>' +
-          (measure
+          (tool === 'measure'
             ? '두 점을 차례로 누르면 길이를 잽니다'
             : '측정을 켜면 길이를 잴 수 있습니다') +
           '</span>'
@@ -1883,7 +1974,77 @@ export function mountCad(signal) {
     moved = false,
     start = [0, 0];
 
+  // 두 끝점 근처는 새 선의 시작점으로 남겨 두고 선 몸통을 누르면 고른다.
+  function lineAt(sx, sy, touch) {
+    const [wx, wy] = toW(sx, sy),
+      reach = touch ? 22 : 10;
+    let best = null,
+      bd = reach;
+
+    for (const l of lines) {
+      const d = lineNear(l, wx, wy).d * view.s;
+      const end =
+        Math.min(
+          Math.hypot(l.a[0] - wx, l.a[1] - wy),
+          Math.hypot(l.b[0] - wx, l.b[1] - wy),
+        ) * view.s;
+      const short = lineLength(l) * view.s < reach * 3;
+
+      if (d <= bd && (short || end > reach)) {
+        bd = d;
+        best = l;
+      }
+    }
+
+    return best;
+  }
+
+  function tap(e) {
+    const touch = e.pointerType !== 'mouse';
+
+    if (tool !== 'measure' && !pts.length) {
+      picked = lineAt(e.offsetX, e.offsetY, touch);
+
+      if (picked || !tool) {
+        hover = null;
+        showResult();
+        draw();
+
+        return;
+      }
+    }
+
+    const p = snapAt(e.offsetX, e.offsetY, touch);
+    hover = p[2] != null ? p : null;
+
+    if (!pts.length) {
+      pts = [p];
+    } else {
+      const a = pts[0],
+        len = Math.hypot(p[0] - a[0], p[1] - a[1]);
+
+      if (tool === 'line') {
+        // 같은 점을 두 번 누르면 방향이 없어 선을 만들 수 없다
+        if (!len) return;
+        picked = { a, b: p, color: lineColor };
+        lines.push(picked);
+        hover = null;
+      } else {
+        results.push({ a, b: p, len });
+        if (results.length > 6) results.shift();
+      }
+
+      pts = [];
+    }
+
+    showResult();
+    draw();
+  }
+
   listen(cv, 'pointerdown', (e) => {
+    // 길이를 입력하던 중이면 값만 반영하고 이 터치는 점으로 쓰지 않는다
+    const typing = document.activeElement === $('cadLineLen');
+    if (typing) $('cadLineLen').blur();
     cv.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
     if (ptrs.size === 1) {
@@ -1891,7 +2052,7 @@ export function mountCad(signal) {
       start = [e.offsetX, e.offsetY];
     } else moved = true;
 
-    downT = Date.now();
+    downT = typing ? 0 : Date.now();
     gest = null;
 
     if (ptrs.size === 2) {
@@ -1909,7 +2070,7 @@ export function mountCad(signal) {
 
   listen(cv, 'pointermove', (e) => {
     if (!ptrs.has(e.pointerId)) {
-      if (e.pointerType === 'mouse' && measure && G) {
+      if (e.pointerType === 'mouse' && tool && G) {
         hover = snapAt(e.offsetX, e.offsetY);
         draw();
       }
@@ -1939,7 +2100,7 @@ export function mountCad(signal) {
         !moved &&
         Math.hypot(e.offsetX - start[0], e.offsetY - start[1]) < 7
       ) {
-        if (measure && pts.length === 1) {
+        if (tool && pts.length === 1) {
           hover = snapAt(e.offsetX, e.offsetY, e.pointerType !== 'mouse');
           draw();
         }
@@ -1966,23 +2127,7 @@ export function mountCad(signal) {
     ptrs.delete(e.pointerId);
     if (ptrs.size < 2) gest = null;
 
-    if (wasSingle && !moved && Date.now() - downT < 500 && measure && G) {
-      const p = snapAt(e.offsetX, e.offsetY, e.pointerType !== 'mouse');
-
-      if (pts.length === 0) {
-        pts = [p];
-        hover = p[2] != null ? p : null;
-      } else {
-        const a = pts[0];
-        results.push({ a, b: p, len: Math.hypot(p[0] - a[0], p[1] - a[1]) });
-        if (results.length > 6) results.shift();
-        pts = [];
-        hover = p[2] != null ? p : null;
-      }
-
-      showResult();
-      draw();
-    }
+    if (wasSingle && !moved && Date.now() - downT < 500 && G) tap(e);
   };
 
   listen(cv, 'pointerup', up);
@@ -2007,19 +2152,68 @@ export function mountCad(signal) {
 
   listen($('cadFit'), 'click', () => fit());
 
+  // 지금 쓰는 도구로 만든 것만 지운다
   listen($('cadClear'), 'click', () => {
+    if (tool === 'line') lines = [];
+    else results = [];
     pts = [];
-    results = [];
+    picked = null;
     hover = null;
     showResult();
     draw();
   });
 
-  listen($('cadMeasure'), 'click', () => {
-    measure = !measure;
-    $('cadMeasure').setAttribute('aria-pressed', measure);
+  function setTool(next) {
+    tool = tool === next ? null : next;
+    $('cadMeasure').setAttribute('aria-pressed', tool === 'measure');
+    $('cadDraw').setAttribute('aria-pressed', tool === 'line');
     pts = [];
+    picked = null;
     hover = null;
+    showResult();
+    draw();
+  }
+
+  listen($('cadMeasure'), 'click', () => setTool('measure'));
+  listen($('cadDraw'), 'click', () => setTool('line'));
+
+  for (const [id, color] of [
+    ['cadWhite', '#ffffff'],
+    ['cadRed', '#ff0000'],
+  ])
+    listen($(id), 'click', () => {
+      lineColor = color;
+      if (picked) picked.color = color;
+      showLine();
+      draw();
+    });
+
+  function applyLength() {
+    if (!picked) return;
+    const next = Number($('cadLineLen').value.replaceAll(/[,\s]/g, '')),
+      { a, b } = picked,
+      len = lineLength(picked);
+
+    // 화면에는 반올림한 값이 보이므로 바꾸지 않았으면 그대로 둔다
+    if (next > 0 && next < 1e9 && next !== Math.round(len * 1000) / 1000) {
+      const k = next / len;
+      picked.b = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, null];
+    }
+
+    showResult();
+    draw();
+  }
+
+  listen($('cadLineLen'), 'change', applyLength);
+  listen($('cadLineEdit'), 'submit', (e) => {
+    e.preventDefault();
+    $('cadLineLen').blur();
+    applyLength();
+  });
+
+  listen($('cadLineDel'), 'click', () => {
+    lines = lines.filter((l) => l !== picked);
+    picked = null;
     showResult();
     draw();
   });
@@ -2065,6 +2259,8 @@ export function mountCad(signal) {
       G = next;
       pts = [];
       results = [];
+      lines = [];
+      picked = null;
       hover = null;
 
       $('cadName').textContent = f.name;
@@ -2101,6 +2297,7 @@ export function mountCad(signal) {
     view,
     fit,
     snapAt,
+    lines: () => lines,
     setHover: (h) => {
       hover = h;
       draw();

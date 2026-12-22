@@ -1209,7 +1209,11 @@ section[data-v='cad'].on {
 }
 
 .cadtools button {
+  flex-shrink: 1;
   width: 56px;
+  min-width: 0;
+  padding: 0;
+  white-space: nowrap;
   min-height: 40px;
   border: 0;
   border-radius: 12px;
@@ -1223,6 +1227,104 @@ section[data-v='cad'].on {
 
 .cadtools button[aria-pressed='true'] {
   background: var(--primary);
+}
+
+.cadline {
+  position: absolute;
+  top: 58px;
+  right: max(10px, env(safe-area-inset-right));
+  max-width: calc(100% - 20px);
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(40, 42, 48, 0.82);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.cadline :is(button, label) {
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  color: #fff;
+  font: 600 13px var(--sf);
+}
+
+.cadline button {
+  flex: none;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+
+.cadline form {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cadline label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 10px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cadline input {
+  width: 72px;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font: 600 16px var(--sf);
+  text-align: right;
+}
+
+.cadline label:focus-within {
+  outline: 2px solid #70acff;
+}
+
+.cadline .swatch {
+  width: 40px;
+  padding: 0;
+  background: transparent;
+}
+
+.cadline .swatch::before {
+  content: '';
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: auto;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.cadline .red::before {
+  background: #f00;
+}
+
+.cadline .swatch[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px #70acff;
+}
+
+@media (max-width: 359px) {
+  .cadline .swatch {
+    width: 32px;
+  }
+
+  #cadLineUnit {
+    display: none;
+  }
+}
+
+.cadline[hidden],
+.cadline form[hidden] {
+  display: none;
 }
 
 .cadres {

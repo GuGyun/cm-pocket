@@ -71,6 +71,9 @@ export function Cad() {
             <button type="button" id="cadMeasure" aria-pressed="true">
               측정
             </button>
+            <button type="button" id="cadDraw" aria-pressed="false">
+              선
+            </button>
             <button type="button" id="cadSnap" aria-pressed="true">
               스냅
             </button>
@@ -83,6 +86,39 @@ export function Cad() {
             <button type="button" id="cadClear">
               지우기
             </button>
+          </div>
+
+          <div className="cadline" id="cadLine" hidden>
+            <button
+              type="button"
+              id="cadWhite"
+              className="swatch"
+              aria-label="흰색 선"
+              aria-pressed="true"
+            />
+            <button
+              type="button"
+              id="cadRed"
+              className="swatch red"
+              aria-label="빨간색 선"
+              aria-pressed="false"
+            />
+
+            <form id="cadLineEdit" hidden>
+              <label>
+                <input
+                  id="cadLineLen"
+                  aria-label="선 길이"
+                  inputMode="decimal"
+                  autoComplete="off"
+                />
+                <span id="cadLineUnit" />
+              </label>
+              <button type="submit">적용</button>
+              <button type="button" id="cadLineDel">
+                삭제
+              </button>
+            </form>
           </div>
 
           <div className="cadres" id="cadRes" />
