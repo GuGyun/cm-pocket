@@ -7,10 +7,8 @@ const root = path.join(import.meta.dirname, '../../..');
 const assets = path.join(root, 'assets');
 const html = await readFile(path.join(client, 'index.html'), 'utf-8');
 
-if (!html.includes('/gamri-sucheop/assets/')) {
-  throw new Error(
-    'GitHub Pages 빌드에는 기본 경로 /gamri-sucheop/이 필요합니다.',
-  );
+if (!html.includes('/cm-pocket/assets/')) {
+  throw new Error('GitHub Pages 빌드에는 기본 경로 /cm-pocket/이 필요합니다.');
 }
 
 await mkdir(assets, { recursive: true });

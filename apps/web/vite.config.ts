@@ -30,7 +30,7 @@ for (const file of [
 export default defineConfig(({ command, isPreview }) => ({
   base:
     command === 'build' || isPreview
-      ? (process.env.PUBLIC_BASE ?? '/gamri-sucheop/')
+      ? (process.env.PUBLIC_BASE ?? '/cm-pocket/')
       : '/',
   publicDir,
   plugins: [

@@ -1,7 +1,7 @@
 # CM포켓
 
 아이폰에서 현장 사진·영상에 보드판을 합성하고, DXF·DWG 도면을 측정하고, 감리 관련 법령을 검색하는 오프라인 웹앱입니다.
-[GitHub Pages](https://verde-g.github.io/gamri-sucheop/)에서 처음 열 때 오프라인 준비 완료 안내가 나올 때까지 인터넷 연결을 유지합니다.
+[GitHub Pages](https://verde-g.github.io/cm-pocket/)에서 처음 열 때 오프라인 준비 완료 안내가 나올 때까지 인터넷 연결을 유지합니다.
 
 ## 개발
 
@@ -37,7 +37,7 @@ React 19, TypeScript, TanStack Start·Router·Query, Vite 8, Tailwind CSS 4, Ser
 
 ## 정적 배포
 
-GitHub Pages는 `main` 브랜치 루트에서 `/gamri-sucheop/` 경로로 서비스합니다.
+GitHub Pages는 `main` 브랜치 루트에서 `/cm-pocket/` 경로로 서비스합니다.
 소스나 데이터가 바뀌면 `pnpm build:pages`를 실행하고 루트의 `index.html`, `sw.js`, `assets/` 변경 사항도 함께 커밋합니다.
 이 파일들은 빌드 결과물입니다. 화면은 `apps/web/src`에서 수정합니다.
 다른 정적 호스팅의 루트 경로에 배포할 때는 `PUBLIC_BASE=/ pnpm build` 후 `apps/web/dist/client`만 사용합니다.
