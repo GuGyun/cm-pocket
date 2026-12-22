@@ -118,10 +118,10 @@ export function Cad() {
                 <span id="cadLineUnit" />
               </label>
               <button type="submit">적용</button>
-              <button type="button" id="cadLineDel">
-                삭제
-              </button>
             </form>
+            <button type="button" id="cadLineDel" hidden>
+              삭제
+            </button>
           </div>
 
           <div className="cadres" id="cadRes" />

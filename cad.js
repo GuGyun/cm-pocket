@@ -1365,7 +1365,7 @@ export function mountCad(signal) {
     view = { s: 1, tx: 0, ty: 0 },
     tool = 'measure', // 'measure' | 'line' | 'select' | null
     lines = [], // 사용자가 그린 선 { a, b, color }, a가 고정점
-    picked = null,
+    picked = null, // 선택한 선 또는 측정(results의 항목)
     lineColor = '#ffffff',
     snapOn = true,
     orthoOn = false,
@@ -1510,35 +1510,37 @@ export function mountCad(signal) {
       ctx.stroke();
     };
 
-    const seg = (A, B, label) => {
+    const seg = (m) => {
+      const { a: A, b: B } = m,
+        label = fmt(m.len),
+        color = m === picked ? '#2f80f7' : '#ff6a00';
       const [a, b] = toS(A[0], A[1]),
         [c, d] = toS(B[0], B[1]);
-      ctx.strokeStyle = '#ff6a00';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
       ctx.setLineDash([]);
       ctx.beginPath();
       ctx.moveTo(a, b);
       ctx.lineTo(c, d);
       ctx.stroke();
-      mark(A[0], A[1], '#ff6a00');
-      mark(B[0], B[1], '#ff6a00');
+      mark(A[0], A[1], color);
+      mark(B[0], B[1], color);
 
-      if (label) {
-        ctx.font = '600 14px -apple-system,"Noto Sans KR",sans-serif';
-        const w = ctx.measureText(label).width + 14,
-          mx = (a + c) / 2,
-          my = (b + d) / 2 - 18;
-        ctx.fillStyle = '#ff6a00';
-        ctx.beginPath();
-        ctx.roundRect
-          ? ctx.roundRect(mx - w / 2, my - 12, w, 24, 12)
-          : ctx.rect(mx - w / 2, my - 12, w, 24);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, mx, my);
-      }
+      ctx.font = '600 14px -apple-system,"Noto Sans KR",sans-serif';
+      const w = ctx.measureText(label).width + 14,
+        mx = (a + c) / 2,
+        my = (b + d) / 2 - 18;
+      m.box = [mx - w / 2, my - 12, w, 24]; // 숫자를 눌러도 선택되게
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect
+        ? ctx.roundRect(mx - w / 2, my - 12, w, 24, 12)
+        : ctx.rect(mx - w / 2, my - 12, w, 24);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, mx, my);
     };
 
     for (const l of lines) {
@@ -1577,7 +1579,7 @@ export function mountCad(signal) {
       }
     }
 
-    results.forEach((m) => seg(m.a, m.b, fmt(m.len)));
+    results.forEach(seg);
 
     if (pts.length === 1 && orthoOn) {
       const [a, b] = toS(pts[0][0], pts[0][1]),
@@ -1913,14 +1915,18 @@ export function mountCad(signal) {
   const lineLength = ({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
   function showLine() {
+    // 측정은 잰 값이라 고치지 않고 지우기만 한다
+    const measured = results.includes(picked);
     $('cadLine').hidden = tool !== 'line' && !picked;
-    $('cadLineEdit').hidden = !picked;
+    $('cadWhite').hidden = $('cadRed').hidden = measured;
+    $('cadLineEdit').hidden = !picked || measured;
+    $('cadLineDel').hidden = !picked;
     $('cadLineUnit').textContent = (UNITS[G && G.units] || UNITS[0])[0];
     $('cadLineLen').value = picked
       ? String(Math.round(lineLength(picked) * 1000) / 1000)
       : '';
 
-    const color = picked ? picked.color : lineColor;
+    const color = (picked && picked.color) || lineColor;
     $('cadWhite').setAttribute('aria-pressed', color === '#ffffff');
     $('cadRed').setAttribute('aria-pressed', color === '#ff0000');
   }
@@ -1929,18 +1935,18 @@ export function mountCad(signal) {
     const box = $('cadRes');
     showLine();
 
-    if (picked) {
+    if (picked && !results.includes(picked)) {
       const { a, b } = picked;
       box.innerHTML = `<b>${fmt(lineLength(picked))}</b><span>가로 ${fmt(Math.abs(b[0] - a[0]))} · 세로 ${fmt(Math.abs(b[1] - a[1]))} · 길이를 바꾸면 채운 점은 고정돼요</span>`;
 
       return;
     }
 
-    if (tool === 'select') {
+    if (tool === 'select' && !picked) {
       box.innerHTML = `<span>${
-        lines.length
-          ? '고칠 선을 누르세요. 겹친 선은 한 번 더 누르면 다음 선이 선택돼요'
-          : '그린 선이 없어요. 선을 눌러 먼저 그려 주세요'
+        lines.length || results.length
+          ? '고치거나 지울 선, 측정을 누르세요. 겹치면 한 번 더 눌러 다음 것을 골라요'
+          : '선택할 선이나 측정이 없어요'
       }</span>`;
 
       return;
@@ -1978,7 +1984,7 @@ export function mountCad(signal) {
       return;
     }
 
-    const m = results[results.length - 1],
+    const m = picked || results[results.length - 1],
       u = UNITS[G.units] || UNITS[0];
     const extra =
       G.units === 4 && m.len >= 1000
@@ -1994,20 +2000,24 @@ export function mountCad(signal) {
     moved = false,
     start = [0, 0];
 
-  // 누른 곳에서 가까운 순서로 선을 찾는다. 같은 곳을 다시 누르면 다음 선.
+  // 누른 곳에서 가까운 순서로 선과 측정을 찾는다. 같은 곳을 다시 누르면 다음 것.
   function lineAt(sx, sy, touch) {
     const [wx, wy] = toW(sx, sy),
       reach = touch ? 32 : 12;
-    const hits = lines
-      .map((l) => ({ l, d: lineNear(l, wx, wy).d * view.s }))
+    const dist = (l) => {
+      const [x, y, w, h] = l.box || [0, 0, -1, -1];
+      if (sx >= x && sx <= x + w && sy >= y && sy <= y + h) return 0;
+
+      return lineNear(l, wx, wy).d * view.s;
+    };
+    const hits = [...lines, ...results]
+      .map((l) => ({ l, d: dist(l) }))
       .filter((q) => q.d <= reach)
-      .toSorted((p, q) => p.d - q.d)
-      .map((q) => q.l);
+      .toSorted((p, q) => p.d - q.d);
     if (!hits.length) return null;
 
-    // 확실히 더 가까운 선이 있으면 그 선, 겹쳐서 구분이 안 되면 차례로
-    const near = lineNear(hits[0], wx, wy).d * view.s,
-      tied = hits.filter((l) => lineNear(l, wx, wy).d * view.s - near < 6);
+    // 확실히 더 가까운 것이 있으면 그것, 겹쳐서 구분이 안 되면 차례로
+    const tied = hits.filter((q) => q.d - hits[0].d < 6).map((q) => q.l);
 
     return tied[(tied.indexOf(picked) + 1) % tied.length];
   }
@@ -2164,9 +2174,15 @@ export function mountCad(signal) {
 
   listen($('cadFit'), 'click', () => fit());
 
-  // 지금 쓰는 도구로 만든 것만 지운다. 선택 중이면 고른 선 하나만
+  function removePicked() {
+    lines = lines.filter((l) => l !== picked);
+    results = results.filter((m) => m !== picked);
+    picked = null;
+  }
+
+  // 지금 쓰는 도구로 만든 것만 지운다. 선택 중이면 고른 것 하나만
   listen($('cadClear'), 'click', () => {
-    if (tool === 'select') lines = lines.filter((l) => l !== picked);
+    if (tool === 'select') removePicked();
     else if (tool === 'line') lines = [];
     else results = [];
     pts = [];
@@ -2203,32 +2219,53 @@ export function mountCad(signal) {
       draw();
     });
 
+  // 쓸 수 없는 값이면 선을 그대로 두고 false
   function applyLength() {
-    if (!picked) return;
+    if (!picked) return false;
     const next = Number($('cadLineLen').value.replaceAll(/[,\s]/g, '')),
       { a, b } = picked,
       len = lineLength(picked);
 
+    if (!(next > 0 && next < 1e9)) {
+      $('cadRes').innerHTML = '<span>길이는 0보다 큰 숫자로 넣어 주세요</span>';
+
+      return false;
+    }
+
     // 화면에는 반올림한 값이 보이므로 바꾸지 않았으면 그대로 둔다
-    if (next > 0 && next < 1e9 && next !== Math.round(len * 1000) / 1000) {
+    if (next !== Math.round(len * 1000) / 1000) {
       const k = next / len;
       picked.b = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, null];
     }
 
     showResult();
     draw();
+
+    return true;
   }
 
   listen($('cadLineLen'), 'change', applyLength);
   listen($('cadLineEdit'), 'submit', (e) => {
     e.preventDefault();
     $('cadLineLen').blur();
-    applyLength();
+    if (!applyLength()) return;
+
+    // 적용은 이 선의 마무리다. 그리던 중이면 그리기도 끝낸다
+    if (tool === 'line') {
+      setTool(null);
+      $('cadRes').innerHTML =
+        '<span>선 그리기를 마쳤어요. 고칠 때는 선택을 누르세요</span>';
+
+      return;
+    }
+
+    picked = null;
+    showResult();
+    draw();
   });
 
   listen($('cadLineDel'), 'click', () => {
-    lines = lines.filter((l) => l !== picked);
-    picked = null;
+    removePicked();
     showResult();
     draw();
   });
@@ -2314,6 +2351,8 @@ export function mountCad(signal) {
     snapAt,
     lines: () => lines,
     picked: () => lines.indexOf(picked),
+    results: () => results,
+    pickedMeasure: () => results.indexOf(picked),
     setHover: (h) => {
       hover = h;
       draw();
