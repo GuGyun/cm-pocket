@@ -13,6 +13,7 @@ const at = (from: number, to: number, n: number, i: number) =>
   Math.round((from + ((to - from) * i) / (n - 1)) * 10) / 10;
 
 // 띠철근 단면. nx, ny는 한 변의 주근 개수, vx·hy는 연결철근이 걸리는 주근의 순번(0부터).
+// lap이면 주근마다 겹친 이음 철근을 작은 점으로 함께 그린다.
 function section(
   x: number,
   y: number,
@@ -20,6 +21,7 @@ function section(
   [nx, ny]: [number, number],
   [vx, hy]: [number[], number[]],
   hook: 90 | 135,
+  lap = false,
 ) {
   const [a, b, c, d] = [x + 7, y + 7, x + w - 7, y + w - 7];
   const px = (i: number) => at(a + 5, c - 5, nx, i);
@@ -42,7 +44,39 @@ function section(
     s M${a} ${b}H${c}V${d}H${a}Z${tail}${vx
       .map((i) => `M${px(i) + 3} ${b}V${d}`)
       .join('')}${hy.map((i) => `M${a} ${py(i) + 3}H${c}`).join('')}
-    ob ${[...bars].join(' ')}`;
+    ob ${[...bars].join(' ')}
+    pa ${
+      lap
+        ? [...bars]
+            .map((bar) => {
+              const [bx = 0, by = 0] = bar.split(',').map(Number);
+
+              return `${bx + (bx > x + w / 2 ? -5.5 : 5.5)},${by}`;
+            })
+            .join(' ')
+        : ''
+    }`;
+}
+
+const eight: Parameters<typeof section>[4] = [[1], [1]];
+const twelve: typeof eight = [
+  [1, 2],
+  [1, 2],
+];
+
+// 주근 8개와 12개 단면을 두 줄로 놓는다. 칸마다 갈고리 각도, 이음 여부, 설명을 적는다.
+function sections(
+  caption: string,
+  left: [90 | 135, boolean, string],
+  right: typeof left,
+): Drawing {
+  const cell = ([hook, lap, text]: typeof left, x: number) =>
+    `${section(x, 10, 88, [3, 3], eight, hook, lap)}
+     ${section(x, 138, 88, [4, 4], twelve, hook, lap)}
+     t ${x + 44} 114 ${text}
+     t ${x + 44} 242 ${text}`;
+
+  return fig(caption, 262, `${cell(left, 46)}\n${cell(right, 206)}`);
 }
 
 const outline = (interior: boolean) =>
@@ -53,52 +87,53 @@ const outline = (interior: boolean) =>
 const roofHooks = `b M160 222V50M138 222V48A6 6 0 0 1 144 42H168
   b M182 222V54A6 6 0 0 0 176 48H152`;
 
+// 슬래브 하부철근(4면이 보로 구속되면 보 최하단 수평철근)과 기둥 꼭대기의 갈고리 치수
+const levels = (interior: boolean) => `
+  r ${interior ? 'M96 68H300M96 256H300' : 'M142 48H300M142 236H300'}
+  h 144 168 24 90° 표준갈고리`;
+
 function ordinary(interior: boolean): Drawing {
-  const upper = interior ? range(80, 213, 18) : range(54, 213, 18);
-  const lower = interior ? range(268, 403, 18) : range(244, 403, 18);
-  const lap = interior ? 'Ls, Lsc' : 'Ls';
+  const [roof, floor] = interior ? [68, 256] : [48, 236];
+  const x = interior ? 88 : 122;
+  const ls = interior ? 'Ls,|Lsc' : 'Ls';
 
   return fig(
     '기둥 입면',
     468,
     `${outline(interior)}
-     ${ties([...upper, 213, ...lower, 280, 403])}
+     ${ties([...range(roof + 9, 206, 18), 213, ...range(floor + 9, 396, 18), 403])}
+     ${levels(interior)}
      ${roofHooks}
-     b M138 412V276L145 236V166M182 412V276L175 236V166M160 412V186
+     b M138 412V282L145 222V166M182 412V282L175 222V166M154 412V186
+     a M167 304V166
      a M120 438H139A6 6 0 0 0 145 432V360M200 438H181A6 6 0 0 1 175 432V360
-     w 166 222 122 ${lap}
-     w 360 412 122 ${lap}
-     v ${interior ? '98 116' : '90 108'} 200 S1
-     v ${interior ? '340 358' : '334 352'} 200 S2
-     l 166 42 206 18 90° 표준갈고리
-     l 160 192 206 184 위층에 이어지지 않는 철근
-     l 141 258 206 278 굽힘점, 기울기 1/6 이하
-     l 186 280 206 300 굽힘점 아래 150 이내|띠철근 배치
-     l 186 213 206 208 바닥에서 S1/2
-     t 260 58 보
-     t 260 246 보
-     mr 130 320 기둥
+     w ${roof} ${roof + 9} ${x} S1/2
+     ${interior ? '' : `w 57 75 ${x} S1`}
+     w 213 222 ${x} S1/2
+     w ${floor} ${floor + 9} ${x} S2/2
+     ${interior ? '' : `w 245 263 ${x} S2`}
+     w 403 412 ${x} S2/2
+     w 166 222 ${interior ? 56 : 84} ${ls}
+     w 360 412 ${interior ? 56 : 84} ${ls}
+     v ${roof + 45} ${roof + 63} 200 S1
+     v ${roof + 63} ${roof + 81} 200 S1
+     v ${floor + 81} ${floor + 99} 200 S2
+     v ${floor + 99} ${floor + 117} 200 S2
+     l 154 196 208 158 위층에 이어지지 않는 철근:|보 밑면에서 위로 Ld
+     l 167 184 208 198 다우얼 철근: 바닥에서|위로 Ls, 아래로 Ld
+     l 178.5 252 214 280 철근 굽힘점, 기울기 1/6
+     l 182 ${interior ? 283 : 281} 214 302 보조 띠철근: 굽힘점|아래 150 이내
+     t 260 ${interior ? 56 : 64} 보
+     t 260 ${interior ? 244 : 252} 보
+     mr 130 330 기둥
      t 160 462 기초`,
   );
 }
 
-const ordinarySections = fig(
+const ordinarySections = sections(
   '띠철근 단면 (90° 갈고리)',
-  150,
-  `${section(40, 14, 104, [3, 3], [[1], [1]], 90)}
-   ${section(
-     196,
-     14,
-     104,
-     [4, 4],
-     [
-       [1, 2],
-       [1, 2],
-     ],
-     90,
-   )}
-   t 92 138 주근 8개
-   t 248 138 주근 12개`,
+  [90, false, '중앙부'],
+  [90, true, '단부 (이음 구간)'],
 );
 
 function seismic(interior: boolean): Drawing {
@@ -108,6 +143,7 @@ function seismic(interior: boolean): Drawing {
     [262, 304],
     [370, 412],
   ];
+  const x = interior ? 88 : 122;
 
   return fig(
     '기둥 입면',
@@ -115,11 +151,10 @@ function seismic(interior: boolean): Drawing {
     `${outline(interior)}
      ${zones.map(([a, b]) => `z M130 ${a}H190V${b}H130Z`).join('\n')}
      ${ties([
-       48,
-       60,
-       70,
-       236,
-       250,
+       54,
+       68,
+       242,
+       256,
        ...zones.flatMap(([a = 0]) => range(a + 5, a + 40, 8)),
        132,
        148,
@@ -128,54 +163,44 @@ function seismic(interior: boolean): Drawing {
        336,
        352,
      ])}
+     r M142 48H300M142 236H300${interior ? 'M96 48H142M96 236H142' : ''}
+     h 144 168 24 90° 표준갈고리
      b M138 168V48A6 6 0 0 1 144 42H168M160 168V50
      b M182 168V54A6 6 0 0 0 176 48H152
      b M138 352V176L145 166V126M182 352V176L175 166V126M166 352V126
      b M120 438H132A6 6 0 0 0 138 432V360L145 350V310M200 438H188A6 6 0 0 1 182 432V360L175 350V310
-     w 126 168 122 인장이음
-     w 310 352 122 인장이음
-     ${zones.map(([a, b]) => `v ${a} ${b} 204 Lo`).join('\n')}
-     v 74 222 254 Ln
-     v 262 412 254 Ln
-     l 166 42 206 18 90° 표준갈고리
-     t 284 58 보
-     t 284 246 보
+     w 48 54 ${x} So1/2
+     w 54 68 ${x - 36} S1
+     w 74 79 ${x} So1/2
+     w 217 222 ${x} So1/2
+     w 236 242 ${x} So2/2
+     w 242 257 ${x - 36} S2
+     w 262 267 ${x} So2/2
+     w 407 412 ${x} So2/2
+     w 126 168 ${x} 인장이음
+     w 310 352 ${x} 인장이음
+     v 95 103 200 So1
+     v 132 148 200 S1
+     v 164 180 200 S1
+     v 193 201 200 So1
+     v 283 291 200 So2
+     v 320 336 200 S2
+     v 352 370 200 S2
+     v 383 391 200 So2
+     ${zones.map(([a, b]) => `v ${a} ${b} 238 Lo`).join('\n')}
+     v 74 222 274 Ln
+     v 262 412 274 Ln
+     t 262 64 보
+     t 262 252 보
      mr 130 290 기둥
      t 160 462 기초`,
   );
 }
 
-const seismicSections = fig(
+const seismicSections = sections(
   '띠철근 단면',
-  252,
-  `${section(46, 10, 88, [3, 3], [[1], [1]], 135)}
-   ${section(206, 10, 88, [3, 3], [[1], [1]], 90)}
-   ${section(
-     46,
-     134,
-     88,
-     [4, 4],
-     [
-       [1, 2],
-       [1, 2],
-     ],
-     135,
-   )}
-   ${section(
-     206,
-     134,
-     88,
-     [4, 4],
-     [
-       [1, 2],
-       [1, 2],
-     ],
-     90,
-   )}
-   t 90 116 단부(Lo): 135°
-   t 250 116 중앙부: 90°
-   t 90 240 단부(Lo): 135°
-   t 250 240 중앙부: 90°`,
+  [135, false, '단부(Lo): 135° 후프철근'],
+  [90, true, '중앙부: 90°, 이음'],
 );
 
 const seismicTable = [
@@ -199,6 +224,8 @@ const alternate = `s M20 92H66V138H20ZM52 94L62 104M56 90L64 98
   t 43 212 교차배근`;
 
 function transfer(interior: boolean): Drawing {
+  const x = interior ? 88 : 122;
+
   return fig(
     '기둥 입면',
     366,
@@ -207,18 +234,23 @@ function transfer(interior: boolean): Drawing {
         ? 'M96 34H300V74H190V262H300V302H190V346H130V302H96V262H130V74H96Z'
         : 'M130 34H300V74H190V262H300V302H190V346H130Z'
     }
-     ${ties(range(48, 340, 11))}
+     ${ties([54, 65, ...range(80, 257, 11), 273, 284, 295, ...range(308, 342, 11)])}
+     r M142 48H300M142 276H300${interior ? 'M96 48H142M96 276H142' : ''}
+     h 144 168 24 90° 표준갈고리
      b M138 262V48A6 6 0 0 1 144 42H168M160 262V50
      b M182 262V54A6 6 0 0 0 176 48H152
      b M138 346V318L145 276V210M182 346V318L175 276V210M166 346V210
      ${alternate}
-     w 210 262 122 이음길이
-     v 74 262 204 Ln
-     l 186 136 232 126 전 구간 So|단면 최소치수의|1/4 이하
-     l 166 42 206 18 90° 표준갈고리
+     w 48 54 ${x} So1/2
+     w 74 80 ${x} So1/2
+     w 256 262 ${x} So1/2
+     w 210 250 122 이음길이
+     v 74 262 312 Ln
+     v 124 135 200 So1
+     l 186 146 214 164 전 부재 길이에|So1 ≤ bmin/4
      l 141 300 210 328 철근 굽힘점
-     t 270 58 보
-     t 270 286 보
+     t 270 64 보
+     t 270 292 보
      mr 130 326 기둥`,
   );
 }
@@ -226,18 +258,10 @@ function transfer(interior: boolean): Drawing {
 const transferSections = fig(
   '띠철근 단면 (모두 135° 갈고리)',
   142,
-  `${section(
-    120,
-    10,
-    100,
-    [4, 4],
-    [
-      [1, 2],
-      [1, 2],
-    ],
-    135,
-  )}
-   t 170 132 일반 구간과 이음 구간`,
+  `${section(50, 10, 100, [4, 4], twelve, 135)}
+   ${section(190, 10, 100, [4, 4], twelve, 135, true)}
+   t 100 132 일반 구간
+   t 240 132 이음 구간`,
 );
 
 const beam = (path: string) => `z ${path}\nk ${path}`;
@@ -258,20 +282,26 @@ function joint(caption: string, sides: string, outside: string): Drawing {
   }
   rows.push(
     beam('M107 75H142V105H107Z'),
-    beam('M290 75H324V105H290Z'),
+    beam('M290 75H316V105H290Z'),
     section(63, 68, 44, [3, 3], [[], []], 135),
     `c M216 75H290V105H216Z
      s M221 80H285V100H221ZM221 86L230 94M227 80L236 88M247 80V100M266 80V100
      ob 226,85 247,85 266,85 280,85 226,95 247,95 266,95 280,95
      h 70 100 26 보 폭
      h 218 248 26 보 폭
+     v 75 105 148 보|폭
+     v 75 105 321 보|폭
      l 266 90 268 60 수직 교차배근
-     t 85 174 정사각형 기둥
-     t 253 174 긴 기둥
+     l 74 79 53 130 135° 내진|갈고리
+     l 226 88 206 130 135° 내진|갈고리
+     t 124 46 건물|내부
+     ${has('w') ? 't 44 46 건물|내부\nt 198 46 건물|내부' : ''}
+     t 85 180 정사각형 기둥
+     t 253 180 긴 기둥
      ${outside}`,
   );
 
-  return fig(caption, 184, rows.join('\n'));
+  return fig(caption, 190, rows.join('\n'));
 }
 
 // 최하층 주각부. 인장이음은 다우얼바가 주근과 같은 개수, 압축이음은 절반 이상이다.
@@ -391,14 +421,16 @@ function layouts(caption: string, list: typeof near): Drawing {
 
   return fig(
     caption,
-    rows * 118 + 4,
+    rows * 134 + 4,
     list
       .map(([size, cross], i) => {
         const x = 14 + (i % 3) * 110;
-        const y = 6 + Math.floor(i / 3) * 118;
+        const y = 26 + Math.floor(i / 3) * 134;
+        const from = at(x + 12, x + 78, size[0], size[0] - 2);
 
         return `${section(x, y, 90, size, cross, 135)}
-          t ${x + 45} ${y + 106} ${2 * (size[0] + size[1]) - 4}개`;
+          ${i || size[0] > 2 ? `h ${from} ${x + 78} ${y - 5} S` : ''}
+          t ${x + 45} ${y + 104} ${2 * (size[0] + size[1]) - 4}개`;
       })
       .join('\n'),
   );
@@ -421,7 +453,7 @@ export const column: Member = {
             '띠철근 최대간격 S1, S2는 주근 지름의 16배, 띠철근 지름의 48배, 단면 최소치수 중 최솟값 이하',
             '첫 띠철근은 바닥면 위와 슬래브 하부철근 아래에서 각각 S/2',
             '위아래 기둥면이 75mm 이상 어긋나면 별도 연결철근(다우얼)을 두고 위아래로 각각 정착·이음길이 확보',
-            'Ls는 인장철근 이음길이',
+            'Ls는 인장철근 이음길이, Ld는 인장철근 정착길이. 그림의 초록 선은 슬래브 하부철근',
           ],
         },
         {
@@ -432,8 +464,8 @@ export const column: Member = {
           notes: [
             '4면이 모두 보로 구속된 기둥',
             '띠철근 최대간격 S1, S2는 주근 지름의 16배, 띠철근 지름의 48배, 단면 최소치수 중 최솟값 이하',
-            '보 아래 첫 띠철근은 가장 얕은 보의 최하단 수평철근에서 S/2이면서 75mm 이내',
-            'Ls는 인장철근 이음길이, Lsc는 압축철근 이음길이',
+            '보 아래 첫 띠철근은 가장 얕은 보의 최하단 수평철근(그림의 초록 선)에서 S/2이면서 75mm 이내',
+            'Ls와 Ld는 인장철근 이음길이와 정착길이, Lsc와 Ldc는 압축철근 이음길이와 정착길이. 내부 기둥은 Lsc, Ldc도 가능',
           ],
         },
         {
@@ -446,7 +478,7 @@ export const column: Member = {
             '중간모멘트골조에 적용. 파란 구간(Lo)은 간격 So의 후프철근',
             '첫 띠철근은 접합면에서 So/2 이내',
             '소성힌지 구간은 겹침이음과 용접이음 불가, 기계식이음은 가능',
-            '중앙부 이음 구간도 전수이음 불가',
+            '중앙부 이음 구간도 전수이음 불가. 단면 그림의 작은 점은 이음 철근',
             '중간·특수모멘트골조의 주철근은 내진용 철근(SD400S, SD500S, SD600S)',
             '구조일반사항에 적힌 근거: KDS 14 20 80 (4.3), KDS 41 17 00 (9.3.1, 9.3.2)',
           ],
@@ -508,6 +540,7 @@ export const column: Member = {
                ob 26,118 60,118 26,152 60,152 26,174 60,174 26,208 60,208
                t 43 232 교차배근
                w 240 310 122 50db 이상
+               l 152 52 206 26 90° 표준갈고리
                v 90 98 202 75
                v 302 310 202 75
                l 186 164 212 152 전 구간 간격|h의 1/4 이하
@@ -518,10 +551,12 @@ export const column: Member = {
                ml 226 338 기초`,
             ),
             fig(
-              '띠철근 단면 (135° 갈고리)',
+              '띠철근 단면 (모두 135° 갈고리)',
               142,
-              `${section(120, 10, 100, [3, 3], [[1], [1]], 135)}
-               t 170 132 일반 구간과 이음 구간`,
+              `${section(50, 14, 92, [3, 3], eight, 135)}
+               ${section(198, 14, 92, [3, 3], eight, 135, true)}
+               t 96 124 일반 구간
+               t 244 124 이음 구간 (절곡 이음,|절곡 없는 이음 모두)`,
             ),
           ],
           notes: [
@@ -560,16 +595,20 @@ export const column: Member = {
               '어긋남 e < 75mm: 굽혀서 이음',
               288,
               `c M130 14H200V120H290V146H214V270H116V146H40V120H130Z
-               ${ties([24, 44, 64, 84, 110], 134, 196)}
-               ${ties([156, 176, 196, 216, 236, 256], 122, 208)}
+               ${ties([30, 50, 70, 90, 110], 134, 196)}
+               ${ties([149, 169, 189, 209, 229, 249], 122, 208)}
+               r M40 139H290
                b M126 270V198L140 120V50M204 270V198L190 120V50
-               b M136 120V14M194 120V14
-               w 50 120 118 이음길이
+               b M134.5 120V14M195.5 120V14
+               w 50 120 104 이음길이
+               h 116 130 100 e
                h 200 214 100 e
                v 110 120 240 S/2
-               v 146 156 240 S/2
-               v 156 176 240 S
-               l 131 170 84 196 기울기|1/6 이하
+               v 139 149 240 S/2
+               v 149 169 240 S
+               v 169 189 240 S
+               l 131 170 84 196 최대 경사|1/6 이하
+               l 264 139 266 216 슬래브 하부근
                md 62 120 슬래브
                mr 130 30 기둥`,
             ),
@@ -577,17 +616,20 @@ export const column: Member = {
               '75mm < e < 150mm: 별도 이음근',
               306,
               `c M140 14H196V120H290V166H220V288H116V166H40V120H140Z
-               ${ties([24, 44, 64, 84, 110], 144, 192)}
-               ${ties([176, 196, 216, 236, 256, 276], 122, 214)}
+               ${ties([30, 50, 70, 90, 110], 144, 192)}
+               ${ties([168, 188, 208, 228, 248, 268], 122, 214)}
+               r M40 158H290
                b M146 120V14M190 120V14
                b M126 288V134A6 6 0 0 1 132 128H156M210 288V134A6 6 0 0 0 204 128H180
-               a M152 48V226M184 48V226
-               w 48 120 128 이음길이
+               a M152.5 48V226M183.5 48V226
+               w 48 120 104 이음길이
                w 120 226 104 이음길이
+               h 116 140 100 e
                h 196 220 100 e
                v 110 120 244 S/2
-               v 166 176 244 S/2
-               l 184 208 240 220 이음근
+               v 158 168 244 S/2
+               l 183.5 212 240 220 별도 이음근
+               l 250 158 256 196 최하단 수평철근
                t 266 146 보
                mr 140 28 기둥`,
             ),
@@ -645,6 +687,8 @@ export const column: Member = {
                v 66 108 278 H/4
                v 108 192 278 H/2
                v 192 234 278 H/4
+               w 66 234 17 H
+               v 66 234 318 H
                t 80 90 부적합
                t 80 154 적합
                t 80 216 가능
@@ -675,9 +719,9 @@ export const column: Member = {
                b M224 42H200A6 6 0 0 0 194 48V204L204 232V290
                oa 194,178 146,139 168,100
                h 112 146 24 90° 표준갈고리
-               v 178 204 222 500
+               v 178 204 222 최소|500
                v 139 178 222 750
-               v 100 204 262 2,000
+               v 100 204 262 최장|2,000
                l 168 100 116 100 압접부
                md 80 204 슬래브
                mr 122 264 기둥`,
@@ -740,12 +784,12 @@ export const column: Member = {
             joint(
               '외부 접합부',
               'new',
-              't 85 138 건물 외부\nt 216 138 건물 외부',
+              't 94 138 건물 외부\nt 266 138 건물 외부',
             ),
             joint(
               '모서리 접합부',
               'ne',
-              't 30 94 건물 외부\nt 85 138 건물 외부\nt 216 138 건물 외부',
+              't 34 60 건물 외부\nt 94 138 건물 외부\nt 196 50 건물|외부\nt 266 138 건물 외부',
             ),
           ],
           notes: [
