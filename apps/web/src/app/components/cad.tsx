@@ -1,6 +1,7 @@
 import { BlueprintIcon, FolderOpenIcon } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 
+import { Details } from '~/app/components/details';
 import { Rebar } from '~/app/components/rebar';
 import { Segments } from '~/app/components/segments';
 
@@ -35,6 +36,7 @@ export function Cad() {
         options={[
           ['cad', '도면 보기'],
           ['rebar', '정착·이음'],
+          ['details', '구조일반사항'],
         ]}
       />
 
@@ -129,6 +131,7 @@ export function Cad() {
       </div>
 
       {pane === 'rebar' && <Rebar />}
+      {pane === 'details' && <Details />}
     </>
   );
 }
