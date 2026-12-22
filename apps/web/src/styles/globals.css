@@ -1313,6 +1313,14 @@ section[data-v='cad'].on {
 }
 
 @media (max-width: 359px) {
+  .cadtools {
+    gap: 4px;
+  }
+
+  .cadtools button {
+    font-size: 11px;
+  }
+
   .cadline .swatch {
     width: 32px;
   }

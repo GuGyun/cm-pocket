@@ -74,6 +74,9 @@ export function Cad() {
             <button type="button" id="cadDraw" aria-pressed="false">
               선
             </button>
+            <button type="button" id="cadSelect" aria-pressed="false">
+              선택
+            </button>
             <button type="button" id="cadSnap" aria-pressed="true">
               스냅
             </button>

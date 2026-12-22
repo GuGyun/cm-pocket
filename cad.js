@@ -1363,7 +1363,7 @@ export function mountCad(signal) {
   /* ---------- 화면 ---------- */
   let G = null,
     view = { s: 1, tx: 0, ty: 0 },
-    tool = 'measure', // 'measure' | 'line' | null
+    tool = 'measure', // 'measure' | 'line' | 'select' | null
     lines = [], // 사용자가 그린 선 { a, b, color }, a가 고정점
     picked = null,
     lineColor = '#ffffff',
@@ -1550,6 +1550,16 @@ export function mountCad(signal) {
       ctx.moveTo(a, b);
       ctx.lineTo(c, d);
       ctx.stroke();
+
+      if (tool === 'select' && l !== picked) {
+        // 고를 수 있는 선임을 끝점 표시로 알린다
+        ctx.fillStyle = l.color;
+        for (const [x, y] of [
+          [a, b],
+          [c, d],
+        ])
+          ctx.fillRect(x - 3, y - 3, 6, 6);
+      }
 
       if (l === picked) {
         // 채운 점은 고정점, 빈 점은 길이를 바꿀 때 움직이는 점
@@ -1926,9 +1936,19 @@ export function mountCad(signal) {
       return;
     }
 
+    if (tool === 'select') {
+      box.innerHTML = `<span>${
+        lines.length
+          ? '고칠 선을 누르세요. 겹친 선은 한 번 더 누르면 다음 선이 선택돼요'
+          : '그린 선이 없어요. 선을 눌러 먼저 그려 주세요'
+      }</span>`;
+
+      return;
+    }
+
     if (tool === 'line' && !pts.length) {
       box.innerHTML =
-        '<span>두 점을 차례로 누르면 선이 생겨요. 선을 누르면 길이를 바꿀 수 있어요</span>';
+        '<span>두 점을 차례로 누르면 선이 생겨요. 고칠 때는 선택을 누르세요</span>';
 
       return;
     }
@@ -1974,46 +1994,38 @@ export function mountCad(signal) {
     moved = false,
     start = [0, 0];
 
-  // 두 끝점 근처는 새 선의 시작점으로 남겨 두고 선 몸통을 누르면 고른다.
+  // 누른 곳에서 가까운 순서로 선을 찾는다. 같은 곳을 다시 누르면 다음 선.
   function lineAt(sx, sy, touch) {
     const [wx, wy] = toW(sx, sy),
-      reach = touch ? 22 : 10;
-    let best = null,
-      bd = reach;
+      reach = touch ? 32 : 12;
+    const hits = lines
+      .map((l) => ({ l, d: lineNear(l, wx, wy).d * view.s }))
+      .filter((q) => q.d <= reach)
+      .toSorted((p, q) => p.d - q.d)
+      .map((q) => q.l);
+    if (!hits.length) return null;
 
-    for (const l of lines) {
-      const d = lineNear(l, wx, wy).d * view.s;
-      const end =
-        Math.min(
-          Math.hypot(l.a[0] - wx, l.a[1] - wy),
-          Math.hypot(l.b[0] - wx, l.b[1] - wy),
-        ) * view.s;
-      const short = lineLength(l) * view.s < reach * 3;
+    // 확실히 더 가까운 선이 있으면 그 선, 겹쳐서 구분이 안 되면 차례로
+    const near = lineNear(hits[0], wx, wy).d * view.s,
+      tied = hits.filter((l) => lineNear(l, wx, wy).d * view.s - near < 6);
 
-      if (d <= bd && (short || end > reach)) {
-        bd = d;
-        best = l;
-      }
-    }
-
-    return best;
+    return tied[(tied.indexOf(picked) + 1) % tied.length];
   }
 
   function tap(e) {
     const touch = e.pointerType !== 'mouse';
 
-    if (tool !== 'measure' && !pts.length) {
+    if (tool === 'select') {
       picked = lineAt(e.offsetX, e.offsetY, touch);
+      showResult();
+      draw();
 
-      if (picked || !tool) {
-        hover = null;
-        showResult();
-        draw();
-
-        return;
-      }
+      return;
     }
 
+    if (!tool) return;
+
+    picked = null;
     const p = snapAt(e.offsetX, e.offsetY, touch);
     hover = p[2] != null ? p : null;
 
@@ -2070,7 +2082,7 @@ export function mountCad(signal) {
 
   listen(cv, 'pointermove', (e) => {
     if (!ptrs.has(e.pointerId)) {
-      if (e.pointerType === 'mouse' && tool && G) {
+      if (e.pointerType === 'mouse' && tool && tool !== 'select' && G) {
         hover = snapAt(e.offsetX, e.offsetY);
         draw();
       }
@@ -2152,9 +2164,10 @@ export function mountCad(signal) {
 
   listen($('cadFit'), 'click', () => fit());
 
-  // 지금 쓰는 도구로 만든 것만 지운다
+  // 지금 쓰는 도구로 만든 것만 지운다. 선택 중이면 고른 선 하나만
   listen($('cadClear'), 'click', () => {
-    if (tool === 'line') lines = [];
+    if (tool === 'select') lines = lines.filter((l) => l !== picked);
+    else if (tool === 'line') lines = [];
     else results = [];
     pts = [];
     picked = null;
@@ -2167,6 +2180,7 @@ export function mountCad(signal) {
     tool = tool === next ? null : next;
     $('cadMeasure').setAttribute('aria-pressed', tool === 'measure');
     $('cadDraw').setAttribute('aria-pressed', tool === 'line');
+    $('cadSelect').setAttribute('aria-pressed', tool === 'select');
     pts = [];
     picked = null;
     hover = null;
@@ -2176,6 +2190,7 @@ export function mountCad(signal) {
 
   listen($('cadMeasure'), 'click', () => setTool('measure'));
   listen($('cadDraw'), 'click', () => setTool('line'));
+  listen($('cadSelect'), 'click', () => setTool('select'));
 
   for (const [id, color] of [
     ['cadWhite', '#ffffff'],
@@ -2298,6 +2313,7 @@ export function mountCad(signal) {
     fit,
     snapAt,
     lines: () => lines,
+    picked: () => lines.indexOf(picked),
     setHover: (h) => {
       hover = h;
       draw();
