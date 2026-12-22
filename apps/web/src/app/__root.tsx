@@ -17,9 +17,9 @@ export const Route = createRootRoute({
         name: 'viewport',
         content: 'width=device-width,initial-scale=1,viewport-fit=cover',
       },
-      { title: '감리 수첩' },
+      { title: 'CM포켓' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
-      { name: 'apple-mobile-web-app-title', content: '감리 수첩' },
+      { name: 'apple-mobile-web-app-title', content: 'CM포켓' },
       { name: 'theme-color', content: '#f2f4f6' },
     ],
     links: [

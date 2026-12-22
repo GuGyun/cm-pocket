@@ -1,6 +1,6 @@
 {
-  "name": "감리 수첩",
-  "short_name": "감리 수첩",
+  "name": "CM포켓",
+  "short_name": "CM포켓",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -33,5 +33,5 @@
     }
   ],
   "id": "/gamri-sucheop/",
-  "description": "현장 사진·영상 보드판, 도면 길이 측정, 감리 법령 핸드북 (인터넷 없이 사용)"
+  "description": "현장 사진·영상 보드판, 도면 길이 측정, 건설 법령 핸드북 (인터넷 없이 사용)"
 }

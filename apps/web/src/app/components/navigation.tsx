@@ -49,7 +49,7 @@ export function Navigation({ view }: { view: keyof typeof views }) {
       <div className="sidebar-head" style={{ width: collapsed ? 72 : width }}>
         <div className="brand">
           <NotebookIcon weight="fill" size={26} aria-hidden />
-          감리 수첩
+          CM포켓
         </div>
         <button
           type="button"

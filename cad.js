@@ -1,4 +1,4 @@
-/* 감리 수첩 - 도면 보기 + 길이 측정 (DXF 직접 해석, 외부 라이브러리 없음) */
+/* CM포켓 - 도면 보기 + 길이 측정 (DXF 직접 해석, 외부 라이브러리 없음) */
 export function mountCad(signal) {
   const $ = (id) => document.getElementById(id);
   const listen = (target, event, handler, options) =>
