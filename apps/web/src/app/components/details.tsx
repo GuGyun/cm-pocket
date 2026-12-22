@@ -8,6 +8,7 @@ const legend = [
   ['r', '하부근·수평근'],
   ['a', '보강근·이음근'],
   ['s', '스터럽·띠철근'],
+  ['dot', '점: 직각 방향 철근(가로근)'],
 ];
 
 export function Details() {

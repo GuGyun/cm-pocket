@@ -38,12 +38,54 @@ function shape(row: string): ReactNode {
     return <path className={`d-${kind}`} d={rest.join(' ')} />;
   }
 
-  if (kind.startsWith('o')) {
+  if (kind.startsWith('m')) {
+    const [x = 0, y = 0] = rest.slice(0, 2).map(Number);
+    const text = rest.slice(2).join(' ');
+    const side = { mr: -1, ml: 1 }[kind];
+
+    return side ? (
+      <>
+        <path
+          className="d-m"
+          d={`M${x + side} ${y}L${x + side * 8} ${y - 5}V${y + 5}Z`}
+        />
+        <Words
+          className="d-n"
+          x={x + side * 11}
+          y={y + 4}
+          anchor={side > 0 ? 'start' : 'end'}
+          text={text}
+        />
+      </>
+    ) : (
+      <>
+        <path
+          className="d-m"
+          d={`M${x} ${y - 1}L${x - 5} ${y - 8}H${x + 5}Z`}
+        />
+        <Words
+          className="d-n"
+          x={x}
+          y={y - 12 - lines(text) * 14}
+          anchor="middle"
+          text={text}
+        />
+      </>
+    );
+  }
+
+  if (kind.startsWith('o') || kind.startsWith('p')) {
     return rest.map((point) => {
       const [x, y] = point.split(',');
 
       return (
-        <circle key={point} className={`d-${kind}`} cx={x} cy={y} r="3.2" />
+        <circle
+          key={point}
+          className={`d-o${kind.slice(1)}`}
+          cx={x}
+          cy={y}
+          r={kind.startsWith('p') ? 2.2 : 3.2}
+        />
       );
     });
   }

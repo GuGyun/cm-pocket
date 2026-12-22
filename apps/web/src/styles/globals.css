@@ -1907,6 +1907,12 @@ section[data-v='cad'].on {
   background: var(--d-color);
 }
 
+.legend .d-key-dot::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
 .details h2 {
   margin: 8px 4px;
   font-size: 15px;
@@ -2028,7 +2034,7 @@ section[data-v='cad'].on {
   --d-color: var(--acc);
 }
 
-:is(.d-r, .d-or, .d-key-r) {
+:is(.d-r, .d-or, .d-key-r, .d-key-dot) {
   --d-color: light-dark(#0f8a5f, #4fd1a1);
 }
 
@@ -2064,6 +2070,11 @@ section[data-v='cad'].on {
 
 .figures :is(.d-k, .d-h) {
   stroke: var(--sub);
+}
+
+.figures .d-m {
+  fill: var(--cell);
+  stroke: var(--ink);
 }
 
 .figures path.d-l {
