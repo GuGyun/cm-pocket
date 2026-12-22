@@ -1643,6 +1643,77 @@ section[data-v='cad'].on {
   margin-bottom: 12px;
 }
 
+.rbfig {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--gap);
+  margin-bottom: 16px;
+}
+
+.rbfig figure {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--sep);
+  border-radius: 14px;
+}
+
+.rbfig svg {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+}
+
+.rbfig figcaption {
+  margin-top: 6px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--sub);
+}
+
+.rbfig path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.rbfig .bar {
+  stroke: var(--ink);
+  stroke-width: 12;
+}
+
+.rbfig .guide {
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.rbfig text {
+  font: 500 13px var(--sf);
+  fill: var(--sub);
+}
+
+.rbfig path.ld {
+  stroke: var(--acc);
+  stroke-width: 2;
+}
+
+.rbfig text.ld {
+  font-size: 16px;
+  font-weight: 700;
+  fill: var(--acc);
+}
+
+.rbfig path.tail {
+  stroke: light-dark(#d9480f, #ffa066);
+  stroke-width: 2;
+}
+
+.rbfig text.tail {
+  font-size: 15px;
+  font-weight: 700;
+  fill: light-dark(#d9480f, #ffa066);
+}
+
 .rbsteps,
 .rbnote {
   margin: 0;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { RebarFigure } from '~/app/components/rebar-figure';
 import { Segments } from '~/app/components/segments';
 import {
   grades,
@@ -57,8 +58,16 @@ function load(): Saved {
 
 function Value({ name, length }: { name: string; length: Length }) {
   const { value, calc, table } = length;
+  const fromTable = value === table;
   // 반올림 차이(약 2%)를 넘으면 표 오기일 수 있다
-  const differs = table !== undefined && Math.abs(table - calc) / calc > 0.05;
+  const differs = fromTable && Math.abs(value - calc) / calc > 0.05;
+  let source = '표에 없음 · 계산값';
+
+  if (fromTable) {
+    source = '현장 표 값';
+  } else if (table !== undefined) {
+    source = `현장 표는 ${table.toLocaleString('ko-KR')}mm`;
+  }
 
   return (
     <div>
@@ -67,7 +76,7 @@ function Value({ name, length }: { name: string; length: Length }) {
         {value.toLocaleString('ko-KR')}
         <small>mm</small>
       </b>
-      <em>{table === undefined ? '표에 없음 · 계산값' : '현장 표 값'}</em>
+      <em>{source}</em>
       {differs && (
         <em className="rbwarn">
           계산하면 {calc.toLocaleString('ko-KR')}mm. 표 오기인지 확인 필요
@@ -270,7 +279,7 @@ export function Rebar() {
         <div className="rbnums">
           {hooked ? (
             <Value
-              name={`정착길이 ldh (${state.angle}° 갈고리)`}
+              name={`정착길이 ldh (${state.angle}°)`}
               length={hookResult.ldh}
             />
           ) : (
@@ -286,6 +295,13 @@ export function Rebar() {
             ` SD600 최소 피복은 ${minimumCover(member.rule, state.d)}mm예요(부재별 피복 기준과 비교해 큰 값).`}
         </p>
 
+        <RebarFigure
+          hooked={hooked}
+          angle={state.angle}
+          length={hookResult.ldh.value}
+          tail={hookResult.tail}
+        />
+
         <ol className="rbsteps">
           {steps.map((s) => (
             <li key={s.label}>
@@ -299,9 +315,9 @@ export function Rebar() {
         <h2 className="cap">기준</h2>
         <ul className="rbnote">
           <li>
-            현장 구조일반사항 S-101~S-103(2025. 05.)의 표 값이에요. fck 40, 기초
-            HD10, 슬래브·벽체 상부근, 띠철근 보정처럼 표에 없는 조건만 같은
-            식으로 계산해요.
+            직선 정착과 이음은 현장 구조일반사항 S-101~S-103(2025. 05.)의 표
+            값이에요. fck 40, 기초 HD10, 슬래브·벽체 상부근처럼 표에 없는 조건만
+            같은 식으로 계산해요.
           </li>
           <li>
             직선 정착: 기둥·보는 약산식, 슬래브·벽체는 c = 20 + db/2, 기초는 c =
@@ -313,10 +329,11 @@ export function Rebar() {
           </li>
           {hooked && (
             <li>
-              갈고리: 8db 이상, 150mm 이상. 측면 피복 70mm 이상(90°는 갈고리
-              넘어선 부분도 50mm 이상)이면 0.7, 3db 이하 간격 띠철근·스터럽으로
-              둘러싸면 0.8. SD600은 KDS 14 20 52 4.1.5(6)에 따라 0.8을 쓸 수
-              없어요.
+              갈고리 정착은 현행 KDS 14 20 52 식(계수 0.24)으로 계산해요. 현장
+              표는 0.25로 작성돼 조금 더 길어요. 8db 이상, 150mm 이상. 측면 피복
+              70mm 이상(90°는 갈고리 넘어선 부분도 50mm 이상)이면 0.7, 3db 이하
+              간격 띠철근·스터럽으로 둘러싸면 0.8. SD600은 KDS 14 20 52
+              4.1.5(6)에 따라 0.8을 쓸 수 없어요.
             </li>
           )}
           <li>

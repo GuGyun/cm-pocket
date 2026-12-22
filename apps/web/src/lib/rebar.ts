@@ -5,8 +5,8 @@ import {
   straightTable,
 } from '~/lib/rebar-table';
 
-// 철근 정착·이음길이. 현장 구조일반사항(S-101~S-103) 표 값을 우선 쓰고,
-// 표에 없는 조건만 같은 계산식(KDS 14 20 52)으로 구한다.
+// 철근 정착·이음길이. 직선 정착과 이음은 현장 구조일반사항(S-101~S-103)
+// 표 값을 우선 쓰고, 표에 없는 조건만 같은 식(KDS 14 20 52)으로 구한다.
 
 type Rule = 'simple' | 'slab' | 'found';
 
@@ -24,7 +24,7 @@ interface Step {
 }
 
 export interface Length {
-  // 화면에 보여 줄 값: 표 값이 있으면 표 값
+  // 화면에 보여 줄 값
   value: number;
   calc: number;
   table?: number;
@@ -147,8 +147,8 @@ export function straight(
   return { ld, lap, steps };
 }
 
-// 현장 표는 기본정착길이 계수 0.25로 작성돼 있다. 현행 KDS 14 20 52
-// 식 (4.1-4)의 0.24보다 약 4% 길어서 현장 표 쪽을 따른다.
+// 갈고리 정착은 현행 KDS 14 20 52 식 (4.1-4)의 계수 0.24로 계산한다.
+// 현장 표(S-101)는 0.25로 작성돼 약 4% 길어서, 비교할 수 있게 함께 돌려준다.
 export function hook(d: number, fy: number, fck: number, options: HookOptions) {
   const db = diameters[d] ?? d;
   const root = Math.sqrt(fck);
@@ -157,7 +157,8 @@ export function hook(d: number, fy: number, fck: number, options: HookOptions) {
   const ties = options.ties && tiesAllowed;
   const factor = (options.cover ? 0.7 : 1) * (ties ? 0.8 : 1);
   const base = (db * fy) / root;
-  const raw = 0.25 * base * factor;
+  const basic = 0.24 * base;
+  const raw = basic * factor;
   const min = Math.max(8 * db, 150);
   const table = options.cover ? hookCoverTable : hookTable;
   const site = ties
@@ -167,17 +168,17 @@ export function hook(d: number, fy: number, fck: number, options: HookOptions) {
   const steps: Step[] = [
     {
       label: '기본 lhb',
-      text: `0.25·db·fy/√fck = 0.25 × ${f(db, 2)} × ${fy} / ${f(root, 3)} = ${f(0.25 * base)}mm`,
+      text: `0.24·β·db·fy/(λ√fck) = 0.24 × ${f(db, 2)} × ${fy} / ${f(root, 3)} = ${f(basic)}mm`,
     },
     {
       label: '갈고리 ldh',
-      text: `${f(0.25 * base)} × ${f(factor, 2)} = ${f(raw)}mm (최소 ${f(min)}mm)`,
-    },
-    {
-      label: '참고',
-      text: `현행 KDS 계수 0.24로 계산하면 ${f(ceil(0.24 * base * factor, min))}mm`,
+      text: `${f(basic)} × ${f(factor, 2)} = ${f(raw)}mm (최소 ${f(min)}mm)`,
     },
   ];
+  const calc = ceil(raw, min);
+  const ldh: Length = { value: calc, calc, table: site ?? undefined };
+  // 구부린 끝에서 더 연장하는 길이 (KDS 14 20 50 4.1.1)
+  const tail = Math.ceil(options.angle === 90 ? 12 * db : Math.max(4 * db, 60));
 
-  return { ldh: length(ceil(raw, min), site), tiesAllowed, steps };
+  return { ldh, tail, tiesAllowed, steps };
 }
