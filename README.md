@@ -1,7 +1,7 @@
 # CM포켓
 
 아이폰에서 현장 사진·영상에 보드판을 합성하고, DXF·DWG 도면을 측정하고, 감리 관련 법령을 검색하는 오프라인 웹앱입니다.
-[GitHub Pages](https://verde-g.github.io/cm-pocket/)에서 처음 열 때 오프라인 준비 완료 안내가 나올 때까지 인터넷 연결을 유지합니다.
+[GitHub Pages](https://gugyun.github.io/cm-pocket/)에서 처음 열 때 오프라인 준비 완료 안내가 나올 때까지 인터넷 연결을 유지합니다.
 
 ## 개발
 
