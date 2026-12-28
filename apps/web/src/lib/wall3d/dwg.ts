@@ -33,6 +33,8 @@ interface Entity {
   xScale?: number;
   yScale?: number;
   ownerDictionaryHardId?: string | number;
+  solidFill?: number;
+  boundaryPaths?: { edges?: { start?: Point }[]; vertices?: Point[] }[];
 }
 
 interface Block {
@@ -158,6 +160,20 @@ function outline(e: Entity): [number, number][] {
     const points = e.vertices.map((v): [number, number] => [v.x, v.y]);
     const closed = (e.flag ?? 0) & (e.type === 'LWPOLYLINE' ? 512 : 1);
     return closed && points[0] ? [...points, points[0]] : points;
+  }
+
+  if (e.type === 'HATCH' && e.solidFill) {
+    // 오픈 구간은 네모를 칠해 표시한다. PDF처럼 대각선 하나로 남긴다
+    const [path] = e.boundaryPaths ?? [];
+    const corners = path?.vertices ?? path?.edges?.map((edge) => edge.start);
+    const [a, , b] = corners ?? [];
+
+    return corners?.length === 4 && a && b
+      ? [
+          [a.x, a.y],
+          [b.x, b.y],
+        ]
+      : [];
   }
 
   if (e.type === 'CIRCLE' && e.center) {
