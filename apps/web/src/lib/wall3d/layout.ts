@@ -9,6 +9,7 @@ export interface Params {
   height: number;
   slab: number;
   cover: number;
+  columnCover: number;
   layers: 1 | 2;
   outer: 'h' | 'v';
 }
@@ -74,7 +75,7 @@ export interface Layout {
   ties?: Ties;
 }
 
-const diameters: Record<string, number> = {
+export const diameters: Record<string, number> = {
   10: 9.53,
   13: 12.7,
   16: 15.9,

@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import {
+  type ColumnLayout,
+  layoutColumn,
+  type PlacedColumn,
+} from '~/lib/wall3d/column-layout';
+import {
   type Bar,
   type Layout,
   layoutWall,
@@ -15,9 +20,10 @@ import type { Floorplan } from '~/lib/wall3d/types';
 
 export interface View {
   walls: Placed[];
+  columns: PlacedColumn[];
   params: Params;
   selected: number;
-  /** 선택한 벽만 보기 */
+  /** 선택한 부재만 보기 */
   solo: boolean;
   concrete: boolean;
   /** 철근 표시 굵기 배율 */
@@ -43,7 +49,16 @@ function free(object: THREE.Object3D) {
   });
 }
 
-const place = (wall: Placed, u: number, z: number, t: number) =>
+type Frame = Pick<Placed, 'axis' | 'u0' | 'c'>;
+
+/** 기둥은 가운데를 0으로 하는 가로 방향 부재로 본다 */
+const frameOf = ({ x, y }: PlacedColumn): Frame => ({
+  axis: 'h',
+  u0: x,
+  c: y,
+});
+
+const place = (wall: Frame, u: number, z: number, t: number) =>
   wall.axis === 'h'
     ? new THREE.Vector3((wall.u0 + u) / 1e3, z / 1e3, (wall.c + t) / 1e3)
     : new THREE.Vector3((wall.c + t) / 1e3, z / 1e3, (wall.u0 + u) / 1e3);
@@ -79,7 +94,7 @@ function rounded(path: [number, number][], d: number) {
 
 /** 꺾은선을 따라가는 관 모양. 같은 모양을 높이마다 반복해 놓는다 */
 function bentBars(
-  wall: Placed,
+  wall: Frame,
   path: [number, number][],
   d: number,
   bold: number,
@@ -437,8 +452,12 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     root.add(sprite);
   };
 
-  const wallTag = (wall: Placed, at: THREE.Vector3, ink: THREE.Color) => {
-    const on = wall.id === view?.selected;
+  const tag = (
+    member: { id: number; mark: string; row?: unknown },
+    at: THREE.Vector3,
+    ink: THREE.Color,
+  ) => {
+    const on = member.id === view?.selected;
     const image = document.createElement('canvas');
     image.width = 256;
     image.height = 80;
@@ -451,8 +470,8 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     context.font = `700 52px ${FONT}`;
     context.textAlign = 'center';
     context.fillStyle = ink.getStyle();
-    context.globalAlpha = wall.row || on ? 1 : 0.55;
-    context.fillText(wall.mark, 128, 58);
+    context.globalAlpha = member.row || on ? 1 : 0.55;
+    context.fillText(member.mark, 128, 58);
     const map = new THREE.CanvasTexture(image);
     map.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(
@@ -595,6 +614,85 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     }
   };
 
+  /** 콘크리트 상자와 모서리 선. 눌러서 고를 수 있다 */
+  const solid = (
+    id: number,
+    size: [number, number, number],
+    at: THREE.Vector3,
+    plain: number,
+    c: Colors,
+  ) => {
+    const on = id === view?.selected;
+    const [x, y, z] = size;
+    const geometry = new THREE.BoxGeometry(x / 1e3, y / 1e3, z / 1e3);
+    let opacity = 0;
+
+    if (view?.concrete) {
+      opacity = on ? 0.2 : plain;
+    }
+
+    const body = new THREE.Mesh(
+      geometry,
+      new THREE.MeshLambertMaterial({
+        color: on ? c.pick : 0x9a_a3_b8,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      }),
+    );
+    body.position.copy(at);
+    body.userData.id = id;
+    boxes.push(body);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geometry),
+      new THREE.LineBasicMaterial({
+        color: c.ink,
+        transparent: true,
+        opacity: on ? 0.9 : 0.3,
+      }),
+    );
+    edges.position.copy(at);
+    root.add(body, edges);
+  };
+
+  /** 한 기둥만 볼 때 주근과 띠철근의 규격을 적는다 */
+  const annotateColumn = (
+    column: PlacedColumn,
+    l: ColumnLayout,
+    params: Params,
+    c: Colors,
+  ) => {
+    const { row, width, height } = column;
+    const narrow = box.clientWidth < 600;
+    const at = (u: number, z: number, t: number) =>
+      place(frameOf(column), u, z, t);
+    const gap = params.height * 0.05;
+    const top = at(0, params.height + gap, 0);
+    line([at(0, params.height, 0), top], c.v);
+    label(`주근 ${row.main}`, c.v, c.paper, top, [0.5, 0]);
+    const front = height / 2 - params.columnCover;
+    const middle = level(l.levels, 0.5);
+    const side = at(width / 2 + gap, middle, front);
+    line([at(width / 2 - params.columnCover, middle, front), side], c.tie);
+    label(
+      l.zone ? `중앙부 ${row.middle}` : `띠철근 ${row.middle}`,
+      c.tie,
+      c.paper,
+      side,
+      narrow ? [0.2, 0.5] : [0, 0.5],
+    );
+
+    if (l.zone) {
+      const low = level(l.levels, 0.06);
+      const end = at(width / 2 + gap, low, front);
+      line([at(width / 2 - params.columnCover, low, front), end], c.tie);
+      label(`상·하단부 ${row.end}`, c.tie, c.paper, end, [
+        narrow ? 0.2 : 0,
+        0.5,
+      ]);
+    }
+  };
+
   const build = () => {
     notes = [];
     boxes = [];
@@ -607,7 +705,8 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       return;
     }
 
-    const { walls, params, selected, solo, concrete, bold } = view;
+    const { walls, columns, params, selected, solo, bold } = view;
+    const clear = params.height - params.slab;
     const c = colors();
     const vertical: Rod[] = [];
     const horizontal: Rod[] = [];
@@ -622,42 +721,18 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       }
 
       const length = wall.u1 - wall.u0;
-      const clear = params.height - params.slab;
       const [x, z] =
         wall.axis === 'h' ? [length, wall.thickness] : [wall.thickness, length];
-      const geometry = new THREE.BoxGeometry(x / 1e3, clear / 1e3, z / 1e3);
-      let opacity = 0;
-
-      if (concrete) {
-        const plain = wall.row ? 0.16 : 0.42;
-        opacity = on ? 0.2 : plain;
-      }
-
-      const body = new THREE.Mesh(
-        geometry,
-        new THREE.MeshLambertMaterial({
-          color: on ? c.pick : 0x9a_a3_b8,
-          transparent: true,
-          opacity,
-          depthWrite: false,
-        }),
+      solid(
+        wall.id,
+        [x, clear, z],
+        place(wall, length / 2, clear / 2, 0),
+        wall.row ? 0.16 : 0.42,
+        c,
       );
-      body.position.copy(place(wall, length / 2, clear / 2, 0));
-      body.userData.id = wall.id;
-      boxes.push(body);
-      const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geometry),
-        new THREE.LineBasicMaterial({
-          color: c.ink,
-          transparent: true,
-          opacity: on ? 0.9 : 0.3,
-        }),
-      );
-      edges.position.copy(body.position);
-      root.add(body, edges);
 
       if (!solo && wall.mark) {
-        wallTag(wall, place(wall, length / 2, params.height + 500, 0), c.ink);
+        tag(wall, place(wall, length / 2, params.height + 500, 0), c.ink);
       }
 
       const l = layoutWall(wall, params);
@@ -715,6 +790,50 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       }
     }
 
+    for (const column of columns) {
+      if (solo && column.id !== selected) {
+        continue;
+      }
+
+      const frame = frameOf(column);
+      const l = layoutColumn(column, params);
+      solid(
+        column.id,
+        [column.width, clear, column.height],
+        place(frame, 0, clear / 2, 0),
+        0.22,
+        c,
+      );
+
+      for (const [u, t] of l.main.bars) {
+        vertical.push({
+          at: place(frame, u, params.height / 2, t),
+          d: l.main.d,
+          length: params.height,
+          along: 'y',
+        });
+      }
+
+      for (const { kind, path, levels } of l.ties) {
+        root.add(
+          bentBars(
+            frame,
+            path,
+            l.tie.d,
+            bold,
+            levels,
+            kind === 'hoop' ? c.tie : c.u,
+          ),
+        );
+      }
+
+      if (solo) {
+        annotateColumn(column, l, params, c);
+      } else {
+        tag(column, place(frame, 0, params.height + 500, 0), c.ink);
+      }
+    }
+
     root.add(rods(vertical, bold, c.v), rods(horizontal, bold, c.h));
     draw();
   };
@@ -727,9 +846,10 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     draw();
   };
 
-  /** 층 전체 또는 선택한 벽이 화면에 차도록 시점을 옮긴다 */
+  /** 층 전체 또는 선택한 부재가 화면에 차도록 시점을 옮긴다 */
   const look = (all: boolean) => {
-    const wall = view?.walls[view.selected];
+    const wall = view?.walls.find((w) => w.id === view?.selected);
+    const column = view?.columns.find((w) => w.id === view?.selected);
     const height = view?.params.height ?? 2900;
     const direction = new THREE.Vector3(0.25, 0.85, 0.75);
     let center = new THREE.Vector3(0, 1, 0);
@@ -748,7 +868,11 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
           number,
         ]),
       );
-    } else if (view?.walls.length) {
+    } else if (!all && column) {
+      center = place(frameOf(column), 0, height / 2, 0);
+      radius = (height / 1e3) * (box.clientWidth < 800 ? 0.95 : 0.75);
+      direction.set(0.55, 0.4, 1);
+    } else if (view && view.walls.length + view.columns.length) {
       const bounds = new THREE.Box3();
 
       for (const w of view.walls) {
@@ -756,8 +880,12 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
         bounds.expandByPoint(place(w, w.u1 - w.u0, 0, 0));
       }
 
+      for (const w of view.columns) {
+        bounds.expandByPoint(place(frameOf(w), 0, 0, 0));
+      }
+
       bounds.getCenter(center);
-      radius = bounds.getSize(new THREE.Vector3()).length() * 0.42;
+      radius = Math.max(3, bounds.getSize(new THREE.Vector3()).length() * 0.42);
     }
 
     const distance =
