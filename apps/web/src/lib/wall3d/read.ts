@@ -1,12 +1,14 @@
+import { parseBeams } from '~/lib/wall3d/beams';
 import { parseColumns } from '~/lib/wall3d/columns';
 import { readPlans } from '~/lib/wall3d/plan';
 import { parseSchedule } from '~/lib/wall3d/schedule';
-import type { ColumnRow, Plan, Row, Sheet } from '~/lib/wall3d/types';
+import type { BeamRow, ColumnRow, Plan, Row, Sheet } from '~/lib/wall3d/types';
 
 export interface Reading {
   plans: Plan[];
   rows: Row[];
   columns: ColumnRow[];
+  beams: BeamRow[];
   /** 사용자에게 알릴 내용 */
   notes: string[];
 }
@@ -36,12 +38,18 @@ function readDwg(buffer: ArrayBuffer, name: string): Promise<Sheet> {
   });
 }
 
-/** 파일 종류와 내용을 보고 평면도와 벽체·기둥일람표를 스스로 구분해 읽는다 */
+/** 파일 종류와 내용을 보고 평면도와 벽체·기둥·보일람표를 스스로 구분해 읽는다 */
 export async function readFiles(
   files: File[],
   progress: (text: string) => void,
 ): Promise<Reading> {
-  const result: Reading = { plans: [], rows: [], columns: [], notes: [] };
+  const result: Reading = {
+    plans: [],
+    rows: [],
+    columns: [],
+    beams: [],
+    notes: [],
+  };
 
   for (const file of files) {
     try {
@@ -58,10 +66,13 @@ export async function readFiles(
       for (const sheet of sheets) {
         const { rows, bad } = parseSchedule(sheet);
         const columns = parseColumns(sheet);
-        const scheduled = rows.length + columns.rows.length > 0;
+        const beams = parseBeams(sheet);
+        const scheduled =
+          rows.length + columns.rows.length + beams.rows.length > 0;
         const plans = readPlans(sheet, scheduled);
         result.rows.push(...rows);
         result.columns.push(...columns.rows);
+        result.beams.push(...beams.rows);
         result.plans.push(...plans);
 
         if (bad.length) {
@@ -76,6 +87,12 @@ export async function readFiles(
           );
         }
 
+        if (beams.bad.length) {
+          result.notes.push(
+            `${sheet.name}: 보일람표에서 읽지 못한 칸 ${beams.bad.length}개 (${beams.bad.slice(0, 3).join(', ')})`,
+          );
+        }
+
         if (plans.some((p) => !p.scale)) {
           result.notes.push(
             `${sheet.name}: 치수선에서 축척을 구하지 못해 평면도를 뺐습니다`,
@@ -86,7 +103,7 @@ export async function readFiles(
         if (!scheduled && !plans.length) {
           result.notes.push(
             sheet.labels.length
-              ? `${sheet.name}: 벽 부호나 벽체·기둥일람표를 찾지 못했습니다`
+              ? `${sheet.name}: 벽 부호나 벽체·기둥·보일람표를 찾지 못했습니다`
               : `${sheet.name}: 글자가 없습니다. 스캔본이나 글자를 선으로 바꾼 PDF는 읽을 수 없습니다`,
           );
         }

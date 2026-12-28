@@ -1,9 +1,12 @@
 import { CubeIcon, FolderOpenIcon, XIcon } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import { BeamInfo } from '~/app/components/beam-info';
 import { ColumnInfo } from '~/app/components/column-info';
 import { Segments } from '~/app/components/segments';
 import { endNames, sideName, WallSection } from '~/app/components/wall-section';
+import { placeBeams } from '~/lib/wall3d/beam-layout';
+import { findBeams } from '~/lib/wall3d/beams';
 import { placeColumns, trimWalls } from '~/lib/wall3d/column-layout';
 import { overlapWalls } from '~/lib/wall3d/column-walls';
 import { findColumns } from '~/lib/wall3d/columns';
@@ -38,6 +41,7 @@ const defaults: Params = {
   slab: 210,
   cover: 20,
   columnCover: 40,
+  beamCover: 40,
   layers: 2,
   outer: 'h',
 };
@@ -46,14 +50,16 @@ const empty: Project = {
   plans: [],
   rows: [],
   columns: [],
+  beams: [],
   floor: 1,
   params: defaults,
 };
 
 const mm = (value: number) => Math.round(value).toLocaleString('ko-KR');
 
-type Reading = Pick<Project, 'plans' | 'rows' | 'columns'>;
-type Mode = 'all' | 'wall' | 'column';
+type Reading = Pick<Project, 'plans' | 'rows' | 'columns' | 'beams'>;
+type Kind = 'wall' | 'column' | 'beam';
+type Mode = 'all' | Kind;
 
 /** 고른 부재. many면 여러 개를 골라 group에 모은다 */
 interface Choice {
@@ -110,7 +116,7 @@ const renew = <T extends Span>(old: T[], added: T[]) => [
 ];
 
 /** 새로 읽은 도면을 합친다. 같은 층 평면도는 새것으로 바꾼다 */
-function merge(old: Project, { plans, rows, columns }: Reading) {
+function merge(old: Project, { plans, rows, columns, beams }: Reading) {
   const next: Project = {
     ...old,
     plans: [
@@ -121,6 +127,10 @@ function merge(old: Project, { plans, rows, columns }: Reading) {
     ].sort((a, b) => a.from - b.from),
     rows: renew(old.rows, rows),
     columns: renew(old.columns, columns),
+    beams: [
+      ...old.beams.filter((b) => !beams.some((n) => n.mark === b.mark)),
+      ...beams,
+    ],
   };
   const covered = (floor: number) =>
     next.plans.some((p) => p.from <= floor && p.to >= floor);
@@ -305,7 +315,8 @@ function PlanList({
     <details className="group">
       <summary>
         읽은 도면 (평면도 {project.plans.length}개, 벽체일람표{' '}
-        {project.rows.length}줄, 기둥일람표 {project.columns.length}칸)
+        {project.rows.length}줄, 기둥일람표 {project.columns.length}칸, 보일람표{' '}
+        {project.beams.length}개)
       </summary>
       {project.plans.map((plan) => (
         <label className="w3field" key={plan.id}>
@@ -351,9 +362,16 @@ export function Wall3d() {
   const { picked, many, group, solo } = choice;
   const plan = plans.find((p) => p.from <= floor && p.to >= floor);
 
-  const { walls, columns, missing, unknownColumns } = useMemo(() => {
+  const placed = useMemo(() => {
     if (!plan) {
-      return { walls: [], columns: [], missing: [], unknownColumns: [] };
+      return {
+        walls: [],
+        columns: [],
+        beams: [],
+        missing: [],
+        unknownColumns: [],
+        unknownBeams: [],
+      };
     }
 
     const found = findWalls(
@@ -368,32 +386,45 @@ export function Wall3d() {
       plan.floorplan,
       (mark) => rowFor(rows, mark, floor)?.thickness,
     );
-    const placed = placeWalls(merged.walls, (mark) =>
-      rowFor(rows, mark, floor),
-    );
+    const girders = findBeams(plan.floorplan, project.beams, pillars.columns);
 
     return {
-      walls: placed,
+      walls: placeWalls(merged.walls, (mark) => rowFor(rows, mark, floor)),
       columns: placeColumns(
         pillars.columns,
         project.columns,
         floor,
-        placed.length,
+        merged.walls.length,
       ),
-      missing: [...merged.missing, ...pillars.missing],
+      beams: placeBeams(
+        girders.beams,
+        project.beams,
+        merged.walls.length + pillars.columns.length,
+      ),
+      missing: [...merged.missing, ...pillars.missing, ...girders.missing],
       unknownColumns: pillars.unknown,
+      unknownBeams: project.beams.length ? girders.unknown : [],
     };
-  }, [plan, rows, project.columns, floor]);
+  }, [plan, rows, project.columns, project.beams, floor]);
+  const { walls, columns, beams, missing, unknownColumns, unknownBeams } =
+    placed;
 
-  // 기둥이 없는 층에서는 고른 보기와 상관없이 벽체를 보여 준다
-  const showing = columns.length ? mode : 'all';
-  const view = useMemo(
-    () => ({
-      walls: showing === 'column' ? [] : walls,
-      columns: showing === 'wall' ? [] : columns,
-    }),
-    [showing, walls, columns],
-  );
+  // 고른 종류가 없는 층에서는 모두 보여 준다
+  const showing =
+    (mode === 'column' && !columns.length) || (mode === 'beam' && !beams.length)
+      ? 'all'
+      : mode;
+  const shows = (kind: Kind) => showing === 'all' || showing === kind;
+  const view = useMemo(() => {
+    const pick = <T,>(kind: Kind, list: T[]) =>
+      showing === 'all' || showing === kind ? list : [];
+
+    return {
+      walls: pick('wall', walls),
+      columns: pick('column', columns),
+      beams: pick('beam', beams),
+    };
+  }, [showing, walls, columns, beams]);
 
   const [shown, setShown] = useState(walls);
 
@@ -405,9 +436,23 @@ export function Wall3d() {
 
   const wall = walls[picked];
   const column = columns.find((c) => c.id === picked);
+  const beam = beams.find((b) => b.id === picked);
   const memberOf = (id: number) =>
-    walls[id] ?? columns.find((c) => c.id === id);
-  let soloName = column ? '이 기둥만 보기' : '이 벽만 보기';
+    walls[id] ?? [...columns, ...beams].find((m) => m.id === id);
+  const kindOf = (id: number): Kind => {
+    if (id < walls.length) {
+      return 'wall';
+    }
+
+    return beams.some((b) => b.id === id) ? 'beam' : 'column';
+  };
+  let soloName = '이 벽만 보기';
+
+  if (column) {
+    soloName = '이 기둥만 보기';
+  } else if (beam) {
+    soloName = '이 보만 보기';
+  }
 
   if (many) {
     soloName = group.length
@@ -438,6 +483,7 @@ export function Wall3d() {
             ...empty,
             ...saved,
             columns: saved.columns ?? [],
+            beams: saved.beams ?? [],
             params: { ...defaults, ...saved.params },
           });
         }
@@ -493,7 +539,12 @@ export function Wall3d() {
     setStatus('');
     setNotes(read.notes);
 
-    if (read.plans.length || read.rows.length || read.columns.length) {
+    if (
+      read.plans.length ||
+      read.rows.length ||
+      read.columns.length ||
+      read.beams.length
+    ) {
       update(merge(project, read));
     }
   }
@@ -518,12 +569,14 @@ export function Wall3d() {
       Number(!a.mark) - Number(!b.mark) ||
       a.name.localeCompare(b.name, 'en', { numeric: true }),
   );
-  const names = [...columns].sort((a, b) =>
-    a.name.localeCompare(b.name, 'en', { numeric: true }),
-  );
+  const groups = [
+    { kind: 'column', label: '기둥', list: columns },
+    { kind: 'beam', label: '보', list: beams },
+  ] as const;
+  const wide = beams.filter((b) => Math.abs(b.row.width - b.width) > 15);
   const set = (next: Partial<Params>) =>
     update({ ...project, params: { ...params, ...next } });
-  let summary = '구조평면도와 벽체·기둥일람표를 한꺼번에 넣어 주세요';
+  let summary = '구조평면도와 벽체·기둥·보일람표를 한꺼번에 넣어 주세요';
 
   if (plan) {
     summary = rows.length
@@ -533,7 +586,11 @@ export function Wall3d() {
     if (columns.length) {
       summary += `, 기둥 ${columns.length}곳`;
     }
-  } else if (rows.length || project.columns.length) {
+
+    if (beams.length) {
+      summary += `, 보 ${beams.length}곳`;
+    }
+  } else if (rows.length || project.columns.length || project.beams.length) {
     summary = '일람표를 읽었습니다. 구조평면도를 넣어 주세요';
   }
 
@@ -600,16 +657,23 @@ export function Wall3d() {
               }}
             >
               <option value={-1}>부재를 눌러 주세요</option>
-              {showing !== 'wall' && columns.length > 0 && (
-                <optgroup label="기둥">
-                  {names.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {showing !== 'column' && (
+              {groups
+                .filter(({ kind, list }) => shows(kind) && list.length)
+                .map(({ kind, label, list }) => (
+                  <optgroup label={label} key={kind}>
+                    {list
+                      .map(({ id, name }) => ({ id, name }))
+                      .sort((a, b) =>
+                        a.name.localeCompare(b.name, 'en', { numeric: true }),
+                      )
+                      .map(({ id, name }) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              {shows('wall') && (
                 <optgroup label="벽체">
                   {options.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -622,15 +686,20 @@ export function Wall3d() {
               )}
             </select>
           </label>
-          {columns.length > 0 && (
+          {columns.length + beams.length > 0 && (
             <Segments
               id="w3mode"
               label="표시할 부재"
-              value={mode}
+              value={showing}
               options={[
                 ['all', '모두'],
                 ['wall', '벽체만'],
-                ['column', '기둥만'],
+                ...groups
+                  .filter(({ list }) => list.length)
+                  .map(({ kind, label }): [string, string] => [
+                    kind,
+                    `${label}만`,
+                  ]),
               ]}
               onSelect={(value) => {
                 const next = value as Mode;
@@ -640,8 +709,7 @@ export function Wall3d() {
                 setChoice((old) =>
                   keepMembers(
                     old,
-                    (id) =>
-                      next === 'all' || id < walls.length === (next === 'wall'),
+                    (id) => id >= 0 && (next === 'all' || kindOf(id) === next),
                   ),
                 );
               }}
@@ -708,7 +776,7 @@ export function Wall3d() {
               <button
                 type="button"
                 aria-pressed={solo}
-                disabled={many ? !group.length : !wall && !column}
+                disabled={many ? !group.length : !wall && !column && !beam}
                 onClick={() => {
                   setChoice({ ...choice, solo: !solo });
 
@@ -782,6 +850,13 @@ export function Wall3d() {
               </div>
             )}
 
+            {beam && (
+              <div className="group">
+                <h2 className="cap">{beam.name}</h2>
+                <BeamInfo beam={beam} params={params} />
+              </div>
+            )}
+
             <div className="group">
               <h2 className="cap">직접 넣는 값</h2>
               <NumberField
@@ -819,6 +894,15 @@ export function Wall3d() {
                 max={100}
                 step={5}
                 onChange={(columnCover) => set({ columnCover })}
+              />
+              <NumberField
+                label="보 피복 (mm)"
+                key={`b${params.beamCover}`}
+                value={params.beamCover}
+                min={10}
+                max={100}
+                step={5}
+                onChange={(beamCover) => set({ beamCover })}
               />
               <label className="w3field">
                 <span>벽체 배근 열 수</span>
@@ -863,9 +947,12 @@ export function Wall3d() {
 
             {(unknown.length > 0 ||
               unknownColumns.length > 0 ||
+              unknownBeams.length > 0 ||
+              wide.length > 0 ||
               missing.length > 0 ||
               doubtful.length > 0) &&
-              rows.length + project.columns.length > 0 && (
+              rows.length + project.columns.length + project.beams.length >
+                0 && (
                 <div className="group">
                   <h2 className="cap">확인할 부재</h2>
                   <dl className="w3info">
@@ -881,6 +968,12 @@ export function Wall3d() {
                         <dd>{unknownColumns.join(', ')}</dd>
                       </div>
                     )}
+                    {unknownBeams.length > 0 && (
+                      <div>
+                        <dt>보일람표에 없음</dt>
+                        <dd>{unknownBeams.join(', ')}</dd>
+                      </div>
+                    )}
                     {missing.length > 0 && (
                       <div>
                         <dt>윤곽 못 찾음</dt>
@@ -891,6 +984,12 @@ export function Wall3d() {
                       <div>
                         <dt>두께 다름</dt>
                         <dd>{doubtful.map((w) => w.name).join(', ')}</dd>
+                      </div>
+                    )}
+                    {wide.length > 0 && (
+                      <div>
+                        <dt>보 폭 다름</dt>
+                        <dd>{wide.map((b) => b.name).join(', ')}</dd>
                       </div>
                     )}
                   </dl>
@@ -939,12 +1038,26 @@ export function Wall3d() {
                 </li>
                 <li>
                   기둥 피복 40mm는 구조일반사항 1.3의 흙이나 외기에 접하지 않는
-                  기둥 값입니다. 보와 만나는 접합부는 보 높이를 몰라 슬래브
+                  기둥 값입니다. 보와 만나는 접합부는 따로 구분하지 않고 슬래브
                   밑까지 띠철근을 넣습니다.
                 </li>
                 <li>
-                  벽 수직근과 기둥 주근의 정착과 이음, 개구부 보강은 아직
-                  표시하지 않습니다.
+                  보는 부호가 적힌 평면도의 층 바닥에 매달린 것으로 보고 바닥
+                  아래에 그립니다. 주근 단 배치와 안쪽 스터럽은 보일람표의 단면
+                  그림에서 읽고, 전 구간 배근이 같은(ALL) 칸만 다룹니다.
+                </li>
+                <li>
+                  보의 첫 스터럽은 받침면에서 간격의 절반입니다 (3.1). 바깥은
+                  135° 갈고리의 후프철근, 안쪽 다리는 한쪽이 90°인 연결철근으로
+                  위아래를 번갈아 놓습니다 (3.3). 피복은 1.3의 40mm입니다.
+                </li>
+                <li>
+                  보일람표에 높이가 VAR로 적힌 보의 윗면 위치는 단면 그림의
+                  비율로 어림한 값입니다.
+                </li>
+                <li>
+                  벽 수직근, 기둥 주근, 보 주근의 정착과 이음, 개구부 보강은
+                  아직 표시하지 않습니다.
                 </li>
                 <li>
                   한 번에 한 동만 다룹니다. 다른 동을 볼 때는 먼저 도면을

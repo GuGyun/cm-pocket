@@ -10,6 +10,7 @@ export interface Params {
   slab: number;
   cover: number;
   columnCover: number;
+  beamCover: number;
   layers: 1 | 2;
   outer: 'h' | 'v';
 }
