@@ -46,6 +46,8 @@ export interface Wall {
   c: number;
   /** 도면에서 잰 두께 */
   measured: number;
+  /** 겹쳐 배근하는 기둥. drawn은 기둥 밖으로 나온 벽 윤곽을 찾았는지 */
+  column?: { mark: string; drawn: boolean };
 }
 
 /** 바닥에 까는 평면도 (mm) */
