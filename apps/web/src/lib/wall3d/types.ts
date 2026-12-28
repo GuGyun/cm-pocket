@@ -100,3 +100,34 @@ export interface Column {
   /** 평면도에서 일람표 그림을 90도 돌려 놓은 기둥 */
   turned: boolean;
 }
+
+export interface BeamRow {
+  mark: string;
+  width: number;
+  depth: number;
+  /** 바닥 윗면에서 보 윗면까지. 일람표에 VAR로 적힌 보는 단면 그림의 비율로 잰 값 */
+  drop: number;
+  vary: boolean;
+  top: string;
+  bottom: string;
+  stirrup: string;
+  /** 표피철근(X). 양쪽을 합친 개수로 적혀 있다 */
+  skin: string;
+  /** 바깥 단부터 단마다 주근의 가로 위치. 바깥 주근 중심을 0~1로 본 비율 */
+  upper: number[][];
+  lower: number[][];
+  /** 바깥 스터럽 안쪽에 있는 다리의 가로 위치 */
+  legs: number[];
+  drawn: boolean;
+  source: string;
+}
+
+export interface Beam {
+  mark: string;
+  axis: Axis;
+  /** 받침부 사이의 길이 방향 시작과 끝, 폭 방향 가운데 (mm) */
+  u0: number;
+  u1: number;
+  c: number;
+  width: number;
+}

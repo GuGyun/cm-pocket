@@ -27,17 +27,18 @@ function parseColumnMark(text: string) {
   };
 }
 
-const compact = (label: Label) => label.s.replaceAll(' ', '').toUpperCase();
+export const compact = (label: Label) =>
+  label.s.replaceAll(' ', '').toUpperCase();
 const middle = (a: number, b: number) => (a + b) / 2;
 
-interface Dot {
+export interface Dot {
   x: number;
   y: number;
   size: number;
 }
 
 /** 서로 맞닿은 짧은 선을 한 덩어리로 묶어 둥근 점(주근)만 돌려준다 */
-function dotsOf(segments: Segment[], limit: number): Dot[] {
+export function dotsOf(segments: Segment[], limit: number): Dot[] {
   const cell = limit / 12;
   const grid = new Map<string, number>();
   const parent: number[] = [];
@@ -202,7 +203,8 @@ function readSection(segments: Segment[], count: number, size: number) {
   }
 }
 
-const pretty = (bar: string) => bar.replace('@', ' @').replace('-', ' - ');
+export const pretty = (bar: string) =>
+  bar.replace('@', ' @').replace('-', ' - ');
 
 /** 기둥일람표에서 부호별 단면, 주근, 띠철근을 읽는다 */
 export function parseColumns(sheet: Sheet): {

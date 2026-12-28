@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import {
+  type BeamLayout,
+  layoutBeam,
+  type PlacedBeam,
+} from '~/lib/wall3d/beam-layout';
+import {
   type ColumnLayout,
   layoutColumn,
   type PlacedColumn,
@@ -21,6 +26,7 @@ import type { Floorplan } from '~/lib/wall3d/types';
 export interface View {
   walls: Placed[];
   columns: PlacedColumn[];
+  beams: PlacedBeam[];
   params: Params;
   /** 정보를 보고 있는 부재 */
   selected: number;
@@ -40,7 +46,10 @@ type Colors = Record<
 
 const FONT = "'Pretendard Variable','Noto Sans KR','Malgun Gothic',sans-serif";
 
-const boundsOf = (walls: Placed[], columns: PlacedColumn[], top: number) => {
+const boundsOf = (
+  { walls, columns, beams }: Pick<View, 'walls' | 'columns' | 'beams'>,
+  top: number,
+) => {
   const bounds = new THREE.Box3();
 
   for (const y of [0, top]) {
@@ -52,6 +61,13 @@ const boundsOf = (walls: Placed[], columns: PlacedColumn[], top: number) => {
     for (const w of columns) {
       bounds.expandByPoint(place(frameOf(w), 0, y, 0));
     }
+  }
+
+  for (const w of beams) {
+    // 층 전체를 볼 때는 바닥 높이로만 잰다
+    const low = top && -w.row.drop - w.row.depth;
+    bounds.expandByPoint(place(w, 0, 0, 0));
+    bounds.expandByPoint(place(w, w.u1 - w.u0, low, 0));
   }
 
   return bounds;
@@ -120,6 +136,8 @@ function bentBars(
   bold: number,
   levels: number[],
   color: THREE.Color,
+  /** 보처럼 세워서 감는 철근. 이때 levels는 길이 방향 위치다 */
+  upright = false,
 ) {
   const sides = 8;
   const points = rounded(path, d);
@@ -137,11 +155,10 @@ function bentBars(
     for (let k = 0; k < sides; k++) {
       const turn = (k / sides) * 2 * Math.PI;
       const side = radius * Math.cos(turn);
-      const v = place(
-        wall,
-        p[0] + nu * side,
-        radius * Math.sin(turn),
-        p[1] + nt * side,
+      const [a0, a1] = [p[0] + nu * side, p[1] + nt * side];
+      const out = radius * Math.sin(turn);
+      const v = (
+        upright ? place(wall, out, a1, a0) : place(wall, a0, out, a1)
       ).sub(origin);
       position.push(v.x, v.y, v.z);
 
@@ -170,7 +187,12 @@ function bentBars(
   const matrix = new THREE.Matrix4();
 
   for (const [i, z] of levels.entries()) {
-    mesh.setMatrixAt(i, matrix.makeTranslation(origin.x, z / 1e3, origin.z));
+    const {
+      x,
+      y,
+      z: depth,
+    } = upright ? place(wall, z, 0, 0) : place(wall, 0, z, 0);
+    mesh.setMatrixAt(i, matrix.makeTranslation(x, y, depth));
   }
 
   mesh.frustumCulled = false;
@@ -717,6 +739,49 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     }
   };
 
+  /** 한 보만 볼 때 주근, 스터럽, 표피철근의 규격을 적는다 */
+  const annotateBeam = (beam: PlacedBeam, l: BeamLayout, c: Colors) => {
+    const { row, width } = beam;
+    const length = beam.u1 - beam.u0;
+    // 좁은 화면에서는 위쪽 단추에 가리지 않게 보 가운데에 적는다
+    const narrow = box.clientWidth < 600;
+    const high = -row.drop - 60;
+    const low = -row.drop - row.depth + 60;
+    const lines: [
+      string,
+      THREE.Color,
+      [number, number],
+      [number, number],
+      [number, number],
+    ][] = [
+      [`상부근 ${row.top}`, c.v, [length * 0.3, high], [0, 450], [0.5, 0]],
+      [`하부근 ${row.bottom}`, c.v, [length * 0.3, low], [0, -450], [0.5, 1]],
+      [
+        `스터럽 ${row.stirrup}`,
+        c.tie,
+        [length * 0.75, narrow ? (high + low) / 2 : high],
+        [0, narrow ? 0 : 900],
+        [0.5, narrow ? 0.5 : 0],
+      ],
+    ];
+
+    if (row.skin && l.skin[1]) {
+      lines.push([
+        `표피철근 ${row.skin}`,
+        c.h,
+        [length * 0.72, l.skin.at(-1)?.z ?? low],
+        [0, low - (l.skin.at(-1)?.z ?? low) - 450],
+        [0.5, 1],
+      ]);
+    }
+
+    for (const [text, color, [u, z], [du, dz], center] of lines) {
+      const end = place(beam, u + du, z + dz, width / 2);
+      line([place(beam, u, z, width / 2), end], color);
+      label(text, color, c.paper, end, center);
+    }
+  };
+
   const build = () => {
     notes = [];
     boxes = [];
@@ -729,7 +794,8 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       return;
     }
 
-    const { walls, columns, params, selected, chosen, solo, bold } = view;
+    const { walls, columns, beams, params, selected, chosen, solo, bold } =
+      view;
     const clear = params.height - params.slab;
     const c = colors();
     const vertical: Rod[] = [];
@@ -858,7 +924,56 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       }
     }
 
-    root.add(rods(vertical, bold, c.v), rods(horizontal, bold, c.h));
+    const main: Rod[] = [];
+
+    for (const beam of beams) {
+      if (solo && !chosen.includes(beam.id)) {
+        continue;
+      }
+
+      const { row, width } = beam;
+      const length = beam.u1 - beam.u0;
+      const l = layoutBeam(beam, params);
+      const flat = beam.axis === 'h';
+      solid(
+        beam.id,
+        [flat ? length : width, row.depth, flat ? width : length],
+        place(beam, length / 2, -row.drop - row.depth / 2, 0),
+        0.22,
+        c,
+      );
+
+      for (const { list, bars } of [
+        { list: main, bars: l.main },
+        { list: horizontal, bars: l.skin },
+      ]) {
+        for (const { t, z, d } of bars) {
+          list.push({
+            at: place(beam, length / 2, z, t),
+            d,
+            length,
+            along: flat ? 'x' : 'z',
+          });
+        }
+      }
+
+      for (const { kind, path, at } of l.stirrups) {
+        const color = kind === 'hoop' ? c.tie : c.u;
+        root.add(bentBars(beam, path, l.stirrupD, bold, at, color, true));
+      }
+
+      if (solo && beam.id === selected) {
+        annotateBeam(beam, l, c);
+      } else {
+        tag(beam, place(beam, length / 2, 250, 0), c.ink);
+      }
+    }
+
+    root.add(
+      rods(vertical, bold, c.v),
+      rods(main, bold, c.v),
+      rods(horizontal, bold, c.h),
+    );
     draw();
   };
 
@@ -874,6 +989,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
   const look = (all: boolean) => {
     const wall = view?.walls.find((w) => w.id === view?.selected);
     const column = view?.columns.find((w) => w.id === view?.selected);
+    const beam = view?.beams.find((w) => w.id === view?.selected);
     const height = view?.params.height ?? 2900;
     const direction = new THREE.Vector3(0.25, 0.85, 0.75);
     let center = new THREE.Vector3(0, 1, 0);
@@ -882,8 +998,11 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     if (!all && view?.solo && view.chosen.length > 1) {
       const { chosen } = view;
       const bounds = boundsOf(
-        view.walls.filter((w) => chosen.includes(w.id)),
-        view.columns.filter((w) => chosen.includes(w.id)),
+        {
+          walls: view.walls.filter((w) => chosen.includes(w.id)),
+          columns: view.columns.filter((w) => chosen.includes(w.id)),
+          beams: view.beams.filter((w) => chosen.includes(w.id)),
+        },
         height,
       );
       bounds.getCenter(center);
@@ -906,8 +1025,25 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       center = place(frameOf(column), 0, height / 2, 0);
       radius = (height / 1e3) * (box.clientWidth < 800 ? 0.95 : 0.75);
       direction.set(0.55, 0.4, 1);
-    } else if (view && view.walls.length + view.columns.length) {
-      const bounds = boundsOf(view.walls, view.columns, 0);
+    } else if (!all && beam) {
+      const { drop, depth } = beam.row;
+      const length = beam.u1 - beam.u0;
+      center = place(beam, length / 2, -drop - depth / 2, 0);
+      radius =
+        (Math.max(length, depth * 1.6) / 1e3) *
+        (box.clientWidth < 800 ? 0.8 : 0.62);
+      direction.set(
+        ...((beam.axis === 'h' ? [0.4, 0.35, 1] : [1, 0.35, 0.4]) as [
+          number,
+          number,
+          number,
+        ]),
+      );
+    } else if (
+      view &&
+      view.walls.length + view.columns.length + view.beams.length
+    ) {
+      const bounds = boundsOf(view, 0);
       bounds.getCenter(center);
       radius = Math.max(3, bounds.getSize(new THREE.Vector3()).length() * 0.42);
     }

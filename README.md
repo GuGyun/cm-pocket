@@ -32,7 +32,7 @@ React 19, TypeScript, TanStack Start·Router·Query, Vite 8, Tailwind CSS 4, Ser
 - `apps/web/src/app`에 TanStack 파일 라우트와 화면별 React 컴포넌트가 있습니다. 기존 링크 `#board`, `#cad`, `#handbook`을 지원하며 탭 이동 중 열린 파일과 입력 상태를 유지합니다.
 - `apps/web/src/lib`에 보드 그리기, 미디어 변환, 핵심 정리와 법령 검색 로직이 있습니다.
 - `apps/web/src/sw.ts`와 `apps/web/scripts/build-service-worker.mjs`가 앱, 법령, DWG 해석기까지 미리 저장합니다. 캐시 목록과 각 파일의 리비전은 빌드 시 생성됩니다.
-- `apps/web/src/lib/wall3d`가 3D 배근 화면의 해석과 표시를 담당합니다. 여러 층 구조평면도와 벽체·기둥일람표(PDF·DWG)를 기기 안에서 읽어 부호, 윤곽, 배근을 맞추고 Three.js로 그립니다. 읽은 결과는 IndexedDB `gamri-wall3d-v1`에 저장하며 어디에도 전송하지 않습니다.
+- `apps/web/src/lib/wall3d`가 3D 배근 화면의 해석과 표시를 담당합니다. 여러 층 구조평면도와 벽체·기둥·보일람표(PDF·DWG)를 기기 안에서 읽어 부호, 윤곽, 배근을 맞추고 Three.js로 그립니다. 읽은 결과는 IndexedDB `gamri-wall3d-v1`에 저장하며 어디에도 전송하지 않습니다.
 - 루트의 `cad.js`는 DXF 해석과 도면 표시·측정을 담당하는 JavaScript 모듈입니다. 이 파일과 `dwg/`, `laws.json`, 아이콘, 매니페스트를 수정한 경우 개발 서버를 다시 시작합니다.
 - 현장명, 공종, 보드 모양, 빠른 선택 목록에는 기존 저장 키 `gamri-board-v1`, `gamri-quick-v1`을 사용합니다. 작업 중인 미디어와 측정 기록은 페이지를 닫으면 사라집니다.
 
