@@ -66,3 +66,35 @@ export interface Plan {
   scale: number;
   floorplan: Floorplan;
 }
+
+export interface ColumnRow {
+  mark: string;
+  from: number;
+  to: number;
+  floors: string;
+  /** 일람표 단면 그림의 가로와 세로 */
+  width: number;
+  height: number;
+  main: string;
+  /** 상·하단부와 중앙부 띠철근 */
+  end: string;
+  middle: string;
+  /** 주근 위치. 바깥 주근 중심선을 0~1로 본 비율 */
+  bars: [number, number][];
+  /** 보조 띠철근이 거는 주근의 위치: x는 세로 방향, y는 가로 방향 띠철근 */
+  cross: { x: number[]; y: number[] };
+  /** 단면 그림에서 주근 배치를 읽었는지. 아니면 개수로 고르게 나눈 값이다 */
+  drawn: boolean;
+  source: string;
+}
+
+export interface Column {
+  mark: string;
+  /** 평면도에서 찾은 가운데와 크기 (mm) */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 평면도에서 일람표 그림을 90도 돌려 놓은 기둥 */
+  turned: boolean;
+}

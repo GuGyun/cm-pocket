@@ -2227,6 +2227,10 @@ section[data-v='cad'].on {
   gap: 16px;
 }
 
+#w3mode {
+  grid-column: 1 / -1;
+}
+
 .w3pick .w3field {
   grid-template-columns: auto minmax(0, 1fr);
 }

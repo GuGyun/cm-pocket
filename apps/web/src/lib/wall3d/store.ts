@@ -1,10 +1,11 @@
 import type { Params } from '~/lib/wall3d/layout';
-import type { Plan, Row } from '~/lib/wall3d/types';
+import type { ColumnRow, Plan, Row } from '~/lib/wall3d/types';
 
 /** 읽어 둔 도면. 이 기기에만 저장하며 현장에서 다시 읽지 않고 연다 */
 export interface Project {
   plans: Plan[];
   rows: Row[];
+  columns: ColumnRow[];
   floor: number;
   params: Params;
 }
@@ -38,8 +39,14 @@ async function run<T>(
   }
 }
 
+/** 예전에 저장한 도면에는 기둥 자료와 기둥 피복이 없다 */
+type Saved = Omit<Project, 'columns' | 'params'> & {
+  columns?: ColumnRow[];
+  params: Partial<Params>;
+};
+
 export const loadProject = () =>
-  run<Project | undefined>('readonly', (s) => s.get('last'));
+  run<Saved | undefined>('readonly', (s) => s.get('last'));
 
 export const saveProject = (project: Project) =>
   run('readwrite', (s) => s.put(project, 'last'));
