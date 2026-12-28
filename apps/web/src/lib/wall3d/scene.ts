@@ -1,0 +1,869 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+import {
+  type Bar,
+  type Layout,
+  layoutWall,
+  type Params,
+  parseBar,
+  type Placed,
+} from '~/lib/wall3d/layout';
+import type { Floorplan } from '~/lib/wall3d/types';
+
+// 벽과 철근의 3D 화면. 계산은 mm, 화면은 m 단위다
+
+export interface View {
+  walls: Placed[];
+  params: Params;
+  selected: number;
+  /** 선택한 벽만 보기 */
+  solo: boolean;
+  concrete: boolean;
+  /** 철근 표시 굵기 배율 */
+  bold: number;
+}
+
+type Colors = Record<
+  'ink' | 'sub' | 'paper' | 'v' | 'h' | 'tie' | 'u' | 'pick',
+  THREE.Color
+>;
+
+const FONT = "'Pretendard Variable','Noto Sans KR','Malgun Gothic',sans-serif";
+
+function free(object: THREE.Object3D) {
+  object.traverse((o) => {
+    const { geometry, material } = o as THREE.Mesh;
+    geometry?.dispose();
+
+    for (const m of [material].flat() as (THREE.Material | undefined)[]) {
+      (m as THREE.SpriteMaterial | undefined)?.map?.dispose();
+      m?.dispose();
+    }
+  });
+}
+
+const place = (wall: Placed, u: number, z: number, t: number) =>
+  wall.axis === 'h'
+    ? new THREE.Vector3((wall.u0 + u) / 1e3, z / 1e3, (wall.c + t) / 1e3)
+    : new THREE.Vector3((wall.c + t) / 1e3, z / 1e3, (wall.u0 + u) / 1e3);
+
+/** 꺾인 철근의 모서리를 둥글린다 */
+function rounded(path: [number, number][], d: number) {
+  const points: [number, number][] = [];
+
+  for (const [i, b] of path.entries()) {
+    const a = path[i - 1];
+    const c = path[i + 1];
+
+    if (!a || !c) {
+      points.push(b);
+      continue;
+    }
+
+    const back = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const ahead = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    const r = Math.min(2.5 * d, back / 2, ahead / 2);
+    const mix = (k: 0 | 1, m: number) =>
+      (b[k] + ((a[k] - b[k]) * r) / back) * (1 - m) ** 2 +
+      2 * b[k] * m * (1 - m) +
+      (b[k] + ((c[k] - b[k]) * r) / ahead) * m * m;
+
+    for (let k = 0; k <= 4; k++) {
+      points.push([mix(0, k / 4), mix(1, k / 4)]);
+    }
+  }
+
+  return points;
+}
+
+/** 꺾은선을 따라가는 관 모양. 같은 모양을 높이마다 반복해 놓는다 */
+function bentBars(
+  wall: Placed,
+  path: [number, number][],
+  d: number,
+  bold: number,
+  levels: number[],
+  color: THREE.Color,
+) {
+  const sides = 8;
+  const points = rounded(path, d);
+  const origin = place(wall, 0, 0, 0);
+  const radius = (d * bold) / 2;
+  const position: number[] = [];
+  const index: number[] = [];
+
+  for (const [i, p] of points.entries()) {
+    const a = points[Math.max(0, i - 1)] ?? p;
+    const c = points[Math.min(points.length - 1, i + 1)] ?? p;
+    const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+    const [nu, nt] = [-(c[1] - a[1]) / l, (c[0] - a[0]) / l];
+
+    for (let k = 0; k < sides; k++) {
+      const turn = (k / sides) * 2 * Math.PI;
+      const side = radius * Math.cos(turn);
+      const v = place(
+        wall,
+        p[0] + nu * side,
+        radius * Math.sin(turn),
+        p[1] + nt * side,
+      ).sub(origin);
+      position.push(v.x, v.y, v.z);
+
+      if (i) {
+        const n = (i - 1) * sides;
+        const m = i * sides;
+        const j = (k + 1) % sides;
+        index.push(n + k, m + k, n + j, n + j, m + k, m + j);
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(position, 3),
+  );
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+
+  const mesh = new THREE.InstancedMesh(
+    geometry,
+    new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }),
+    levels.length,
+  );
+  const matrix = new THREE.Matrix4();
+
+  for (const [i, z] of levels.entries()) {
+    mesh.setMatrixAt(i, matrix.makeTranslation(origin.x, z / 1e3, origin.z));
+  }
+
+  mesh.frustumCulled = false;
+
+  return mesh;
+}
+
+interface Rod {
+  at: THREE.Vector3;
+  d: number;
+  length: number;
+  along: 'x' | 'y' | 'z';
+}
+
+function rods(list: Rod[], bold: number, color: THREE.Color) {
+  const mesh = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
+    new THREE.MeshLambertMaterial({ color }),
+    list.length,
+  );
+  const matrix = new THREE.Matrix4();
+  const turn = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  for (const [i, { at, d, length, along }] of list.entries()) {
+    euler.set(
+      along === 'z' ? Math.PI / 2 : 0,
+      0,
+      along === 'x' ? Math.PI / 2 : 0,
+    );
+    turn.setFromEuler(euler);
+    const w = (d * bold) / 1e3;
+    matrix.compose(at, turn, new THREE.Vector3(w, length / 1e3, w));
+    mesh.setMatrixAt(i, matrix);
+  }
+  mesh.frustumCulled = false;
+
+  return mesh;
+}
+
+function floorMesh(plan: Floorplan, colors: Colors) {
+  const floor = new THREE.Group();
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+
+  for (const points of [plan.wall, plan.line]) {
+    for (let i = 0; i < points.length; i += 2) {
+      const [x = 0, y = 0] = [points[i], points[i + 1]];
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+  }
+
+  const paper = new THREE.Mesh(
+    new THREE.PlaneGeometry((x1 - x0) / 1e3 + 2, (y1 - y0) / 1e3 + 2).rotateX(
+      -Math.PI / 2,
+    ),
+    new THREE.MeshBasicMaterial({ color: colors.paper, depthWrite: false }),
+  );
+  paper.position.set((x0 + x1) / 2e3, 0, (y0 + y1) / 2e3);
+  paper.renderOrder = -9;
+  floor.add(paper);
+
+  const lines = (points: number[], color: THREE.Color, opacity: number) => {
+    const flat = new Float32Array((points.length / 2) * 3);
+
+    for (let i = 0, k = 0; i < points.length; i += 2) {
+      flat[k++] = (points[i] ?? 0) / 1e3;
+      flat[k++] = 0.002;
+      flat[k++] = (points[i + 1] ?? 0) / 1e3;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(flat, 3));
+    const mesh = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color,
+        opacity,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    mesh.renderOrder = -8;
+    floor.add(mesh);
+  };
+
+  lines(plan.line, colors.sub, 0.6);
+  lines(plan.wall, colors.ink, 1);
+
+  // 글자는 한 장의 글자판에 모아 그린다
+  const size = 2048;
+  const row = 58;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+
+  if (!context) {
+    return floor;
+  }
+
+  context.font = `600 44px ${FONT}`;
+  context.textBaseline = 'middle';
+  context.fillStyle = colors.ink.getStyle();
+  const spots = new Map<string, [number, number, number]>();
+  let [left, top] = [4, 0];
+  const position: number[] = [];
+  const uv: number[] = [];
+  const index: number[] = [];
+
+  for (const [text, x, y, w, h, angle] of plan.text) {
+    let spot = spots.get(text);
+
+    if (!spot) {
+      const width = Math.min(2000, Math.ceil(context.measureText(text).width));
+
+      if (left + width + 8 > size) {
+        left = 4;
+        top += row;
+      }
+
+      if (top + row > size) {
+        continue;
+      }
+
+      spot = [left, top, width];
+      spots.set(text, spot);
+      context.fillText(text, left, top + row / 2, 2000);
+      left += width + 8;
+    }
+
+    const turn = (angle * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+    const n = position.length / 3;
+
+    for (const [i, j] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ] as const) {
+      const [u, v] = [(i * w) / 2, j * h * 0.66];
+      position.push(
+        (x + u * cos - v * sin) / 1e3,
+        0.004,
+        (y + u * sin + v * cos) / 1e3,
+      );
+      uv.push(
+        (spot[0] + ((i + 1) / 2) * spot[2]) / size,
+        1 - (spot[1] + ((j + 1) / 2) * row) / size,
+      );
+    }
+
+    index.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(position, 3),
+  );
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const letters = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
+  );
+  letters.renderOrder = -7;
+  floor.add(letters);
+
+  return floor;
+}
+
+const pair = (bars: Bar[], from: number, to: number) => {
+  const i = Math.min(to - 1, Math.floor((from + to) / 2));
+  return [bars[Math.max(0, i)], bars[i + 1]] as const;
+};
+const level = (levels: number[], f: number) =>
+  levels[Math.min(levels.length - 1, Math.floor(levels.length * f))] ?? 0;
+
+export function createScene(box: HTMLElement, onPick: (id: number) => void) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const canvas = renderer.domElement;
+  box.prepend(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 600);
+  const controls = new OrbitControls(camera, canvas);
+  const sun = new THREE.DirectionalLight(0xff_ff_ff, 1.9);
+  sun.position.set(20, 40, 10);
+  scene.add(new THREE.HemisphereLight(0xff_ff_ff, 0x88_90_a8, 3), sun);
+  controls.mouseButtons = {
+    LEFT: THREE.MOUSE.ROTATE,
+    MIDDLE: THREE.MOUSE.PAN,
+    RIGHT: THREE.MOUSE.PAN,
+  };
+
+  let root = new THREE.Group();
+  let floor = new THREE.Group();
+  let plan: Floorplan | undefined;
+  let view: View | undefined;
+  let boxes: THREE.Mesh[] = [];
+  let notes: THREE.Sprite[] = [];
+  let pending = 0;
+  scene.add(root, floor);
+
+  const draw = () => {
+    pending ||= requestAnimationFrame(() => {
+      pending = 0;
+      renderer.render(scene, camera);
+    });
+  };
+
+  const colors = (): Colors => {
+    const probe = document.createElement('i');
+    box.append(probe);
+    const read = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return new THREE.Color(getComputedStyle(probe).color);
+    };
+    const found = {
+      ink: read('--ink'),
+      sub: read('--sub'),
+      paper: read('--cell'),
+      v: read('--bar-v'),
+      h: read('--bar-h'),
+      tie: read('--bar-tie'),
+      u: read('--bar-u'),
+      pick: read('--bar-pick'),
+    };
+    probe.remove();
+
+    return found;
+  };
+
+  /** 화면에서 크기가 일정한 글자표 */
+  const fit = (sprite: THREE.Sprite) => {
+    const { px, ratio } = sprite.userData as { px: number; ratio: number };
+    const k =
+      (px / box.clientHeight) *
+      2 *
+      Math.tan(((camera.fov / 2) * Math.PI) / 180);
+    sprite.scale.set(k * ratio, k, 1);
+  };
+
+  const label = (
+    text: string,
+    color: THREE.Color,
+    paper: THREE.Color,
+    at: THREE.Vector3,
+    center: [number, number],
+  ) => {
+    const image = document.createElement('canvas');
+    const context = image.getContext('2d');
+
+    if (!context) {
+      return;
+    }
+
+    const font = `800 48px ${FONT}`;
+    context.font = font;
+    image.width = Math.ceil(context.measureText(text).width) + 36;
+    image.height = 76;
+    context.fillStyle = paper.getStyle();
+    context.fillRect(0, 0, image.width, 76);
+    context.strokeStyle = color.getStyle();
+    context.fillStyle = color.getStyle();
+    context.lineWidth = 4;
+    context.strokeRect(2, 2, image.width - 4, 72);
+    context.font = font;
+    context.textBaseline = 'middle';
+    context.fillText(text, 18, 40);
+    const map = new THREE.CanvasTexture(image);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map,
+        depthTest: false,
+        sizeAttenuation: false,
+      }),
+    );
+    sprite.center.set(...center);
+    sprite.position.copy(at);
+    sprite.renderOrder = 9;
+    sprite.userData = {
+      px: box.clientWidth < 600 ? 24 : 30,
+      ratio: image.width / 76,
+    };
+    notes.push(sprite);
+    fit(sprite);
+    root.add(sprite);
+  };
+
+  const wallTag = (wall: Placed, at: THREE.Vector3, ink: THREE.Color) => {
+    const on = wall.id === view?.selected;
+    const image = document.createElement('canvas');
+    image.width = 256;
+    image.height = 80;
+    const context = image.getContext('2d');
+
+    if (!context) {
+      return;
+    }
+
+    context.font = `700 52px ${FONT}`;
+    context.textAlign = 'center';
+    context.fillStyle = ink.getStyle();
+    context.globalAlpha = wall.row || on ? 1 : 0.55;
+    context.fillText(wall.mark, 128, 58);
+    const map = new THREE.CanvasTexture(image);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map, depthTest: false }),
+    );
+    const k = on ? 1.3 : 0.9;
+    sprite.scale.set(k * 3.2, k, 1);
+    sprite.position.copy(at);
+    root.add(sprite);
+  };
+
+  const line = (points: THREE.Vector3[], color: THREE.Color) => {
+    const mesh = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({
+        color,
+        depthTest: false,
+        transparent: true,
+      }),
+    );
+    mesh.renderOrder = 8;
+    root.add(mesh);
+  };
+
+  /** 한 벽만 볼 때 철근 종류마다 규격과 간격을 대표로 한 번씩 적는다 */
+  const annotate = (wall: Placed, l: Layout, params: Params, c: Colors) => {
+    const { row } = wall;
+    const front = l.faces.at(-1);
+
+    if (!row || !front) {
+      return;
+    }
+
+    const narrow = box.clientWidth < 600;
+    const away = wall.axis === 'h' ? 1 : -1;
+    const near = away > 0 ? l.length : 0;
+    const far = l.length - near;
+    const gap = Math.max(90, Math.max(l.length, params.height) * 0.03);
+    const [vFace, hFace] = front;
+    const at = (u: number, z: number) => place(wall, u, z, hFace);
+    const [v1, v2] = pair(l.vertical, ...l.core);
+
+    if (v1 && v2) {
+      const top = (u: number, z: number) => place(wall, u, z, vFace);
+      const z = params.height + gap;
+      const mid = (v1.at + v2.at) / 2;
+      line(
+        [
+          top(v1.at, params.height),
+          top(v1.at, z + gap * 0.3),
+          top(v2.at, params.height),
+          top(v2.at, z + gap * 0.3),
+          top(v1.at, z),
+          top(v2.at, z),
+          top(mid, z),
+          top(mid, z + gap * 1.4),
+        ],
+        c.v,
+      );
+      const about = parseBar(row.v).count
+        ? ` (약 @${Math.round((v2.at - v1.at) / 10) * 10})`
+        : '';
+      label(
+        `수직근 ${row.v}${about}`,
+        c.v,
+        c.paper,
+        top(mid, z + gap * 1.4),
+        [0.5, 0],
+      );
+    }
+
+    const [h1, h2] = pair(l.horizontal, 0, l.horizontal.length - 1);
+
+    if (h1 && h2) {
+      const u = near + away * gap;
+      const s = near - away * params.cover;
+      const mid = (h1.at + h2.at) / 2;
+      const end = at(u + away * gap * 1.4, mid);
+      line(
+        [
+          at(s, h1.at),
+          at(u + away * gap * 0.3, h1.at),
+          at(s, h2.at),
+          at(u + away * gap * 0.3, h2.at),
+          at(u, h1.at),
+          at(u, h2.at),
+          at(u, mid),
+          end,
+        ],
+        c.h,
+      );
+      label(
+        `수평근 ${row.h}`,
+        c.h,
+        c.paper,
+        end,
+        narrow ? [0.75, 1.3] : [0, 0.5],
+      );
+    }
+
+    const { size } = parseBar(row.h);
+    const farBar = l.ubars.find((b) => (b.end ? l.length : 0) === far);
+    const nearBar = l.ubars.find((b) => (b.end ? l.length : 0) === near);
+    // 양 끝의 간격이 같으면 한 곳만 적는다
+    const shown = [
+      farBar,
+      farBar && nearBar?.spacing === farBar.spacing ? undefined : nearBar,
+    ];
+
+    for (const bar of shown) {
+      if (!bar) {
+        continue;
+      }
+
+      const own = bar === farBar;
+      const z = level(bar.levels, own ? 0.7 : 0.82);
+      const out = own ? -away : away;
+      const from = own ? far : near;
+      const end = at(from + out * gap * 1.7, z);
+      line([at(from - out * params.cover, z), end], c.u);
+      let center: [number, number] = own ? [1, 0.5] : [0, 0.5];
+
+      if (narrow) {
+        center = [0.5, 1.2];
+      }
+
+      label(`U-BAR HD${size} @${bar.spacing}`, c.u, c.paper, end, center);
+    }
+
+    const tie = l.ties?.paths[near ? 0 : (l.ties?.paths.length ?? 1) - 1];
+
+    if (l.ties && tie?.[2]) {
+      const z = level(l.ties.levels, narrow ? 0.08 : 0.3);
+      const end = at(far - away * gap * 1.7, z);
+      line([at(tie[2][0], z), end], c.tie);
+      label(`띠철근 HD${size} @${l.ties.spacing}`, c.tie, c.paper, end, [
+        narrow ? 0.3 : 1,
+        0.5,
+      ]);
+    }
+  };
+
+  const build = () => {
+    notes = [];
+    boxes = [];
+    scene.remove(root);
+    free(root);
+    root = new THREE.Group();
+    scene.add(root);
+
+    if (!view) {
+      return;
+    }
+
+    const { walls, params, selected, solo, concrete, bold } = view;
+    const c = colors();
+    const vertical: Rod[] = [];
+    const horizontal: Rod[] = [];
+    // 모서리에서 두 벽이 함께 쓰는 수직근은 한 번만 놓는다
+    const taken = new Set<string>();
+
+    for (const wall of walls) {
+      const on = wall.id === selected;
+
+      if (solo && !on) {
+        continue;
+      }
+
+      const length = wall.u1 - wall.u0;
+      const clear = params.height - params.slab;
+      const [x, z] =
+        wall.axis === 'h' ? [length, wall.thickness] : [wall.thickness, length];
+      const geometry = new THREE.BoxGeometry(x / 1e3, clear / 1e3, z / 1e3);
+      let opacity = 0;
+
+      if (concrete) {
+        const plain = wall.row ? 0.16 : 0.42;
+        opacity = on ? 0.2 : plain;
+      }
+
+      const body = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({
+          color: on ? c.pick : 0x9a_a3_b8,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+        }),
+      );
+      body.position.copy(place(wall, length / 2, clear / 2, 0));
+      body.userData.id = wall.id;
+      boxes.push(body);
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry),
+        new THREE.LineBasicMaterial({
+          color: c.ink,
+          transparent: true,
+          opacity: on ? 0.9 : 0.3,
+        }),
+      );
+      edges.position.copy(body.position);
+      root.add(body, edges);
+
+      if (!solo && wall.mark) {
+        wallTag(wall, place(wall, length / 2, params.height + 500, 0), c.ink);
+      }
+
+      const l = layoutWall(wall, params);
+
+      if (!l) {
+        continue;
+      }
+
+      const { d } = parseBar(wall.row?.h ?? '');
+
+      for (const bar of l.ubars) {
+        root.add(bentBars(wall, bar.path, d, bold, bar.levels, c.u));
+      }
+
+      for (const path of l.ties?.paths ?? []) {
+        root.add(bentBars(wall, path, d, bold, l.ties?.levels ?? [], c.tie));
+      }
+
+      for (const [v, h] of l.faces) {
+        for (const bar of l.vertical) {
+          const at = place(wall, bar.at, params.height / 2, v);
+          const cell = (i: number, k: number) =>
+            `${Math.round(at.x / 0.02) + i},${Math.round(at.z / 0.02) + k}`;
+
+          if (!taken.has(cell(0, 0))) {
+            for (const i of [-1, 0, 1]) {
+              for (const k of [-1, 0, 1]) {
+                taken.add(cell(i, k));
+              }
+            }
+
+            vertical.push({
+              at,
+              d: bar.d,
+              length: params.height,
+              along: 'y',
+            });
+          }
+        }
+
+        if (!l.short) {
+          for (const bar of l.horizontal) {
+            horizontal.push({
+              at: place(wall, length / 2, bar.at, h),
+              d: bar.d,
+              length: length - 2 * params.cover,
+              along: wall.axis === 'h' ? 'x' : 'z',
+            });
+          }
+        }
+      }
+
+      if (solo) {
+        annotate(wall, l, params, c);
+      }
+    }
+
+    root.add(rods(vertical, bold, c.v), rods(horizontal, bold, c.h));
+    draw();
+  };
+
+  const lay = () => {
+    scene.remove(floor);
+    free(floor);
+    floor = plan ? floorMesh(plan, colors()) : new THREE.Group();
+    scene.add(floor);
+    draw();
+  };
+
+  /** 층 전체 또는 선택한 벽이 화면에 차도록 시점을 옮긴다 */
+  const look = (all: boolean) => {
+    const wall = view?.walls[view.selected];
+    const height = view?.params.height ?? 2900;
+    const direction = new THREE.Vector3(0.25, 0.85, 0.75);
+    let center = new THREE.Vector3(0, 1, 0);
+    let radius = 12;
+
+    if (!all && wall) {
+      const narrow = box.clientWidth < 800;
+      center = place(wall, (wall.u1 - wall.u0) / 2, height / 2, 0);
+      radius =
+        (Math.max(wall.u1 - wall.u0, height) / 1e3) *
+        (view?.solo && narrow ? 1.3 : 0.9);
+      direction.set(
+        ...((wall.axis === 'h' ? [0.45, 0.35, 1] : [1, 0.35, 0.45]) as [
+          number,
+          number,
+          number,
+        ]),
+      );
+    } else if (view?.walls.length) {
+      const bounds = new THREE.Box3();
+
+      for (const w of view.walls) {
+        bounds.expandByPoint(place(w, 0, 0, 0));
+        bounds.expandByPoint(place(w, w.u1 - w.u0, 0, 0));
+      }
+
+      bounds.getCenter(center);
+      radius = bounds.getSize(new THREE.Vector3()).length() * 0.42;
+    }
+
+    const distance =
+      radius /
+      Math.tan(((camera.fov / 2) * Math.PI) / 180) /
+      Math.min(1, camera.aspect);
+    controls.target.copy(center);
+    camera.position
+      .copy(center)
+      .add(direction.normalize().multiplyScalar(distance));
+    controls.update();
+    draw();
+  };
+
+  const resize = () => {
+    const [w, h] = [box.clientWidth, box.clientHeight];
+
+    if (!w || !h) {
+      return;
+    }
+
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+
+    for (const note of notes) {
+      fit(note);
+    }
+
+    draw();
+  };
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(box);
+  resize();
+  controls.addEventListener('change', draw);
+
+  const events = new AbortController();
+  const { signal } = events;
+  let down: [number, number] | undefined;
+  // 휠을 누를 때 브라우저의 자동 스크롤을 막는다
+  canvas.addEventListener(
+    'mousedown',
+    (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    },
+    { signal },
+  );
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      down = e.button === 0 ? [e.clientX, e.clientY] : undefined;
+    },
+    { signal },
+  );
+  canvas.addEventListener(
+    'pointerup',
+    (e) => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) {
+        return;
+      }
+
+      const r = canvas.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(
+        new THREE.Vector2(
+          ((e.clientX - r.left) / r.width) * 2 - 1,
+          1 - ((e.clientY - r.top) / r.height) * 2,
+        ),
+        camera,
+      );
+      const [hit] = ray.intersectObjects(boxes);
+
+      if (hit) {
+        onPick(hit.object.userData.id as number);
+      }
+    },
+    { signal },
+  );
+  matchMedia('(prefers-color-scheme: dark)').addEventListener(
+    'change',
+    () => {
+      build();
+      lay();
+    },
+    { signal },
+  );
+
+  return {
+    show(next: View) {
+      view = next;
+      build();
+    },
+    setPlan(next: Floorplan | undefined) {
+      plan = next;
+      lay();
+    },
+    look,
+    dispose() {
+      events.abort();
+      observer.disconnect();
+      cancelAnimationFrame(pending);
+      controls.dispose();
+      free(root);
+      free(floor);
+      renderer.dispose();
+      canvas.remove();
+    },
+  };
+}

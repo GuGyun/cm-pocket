@@ -36,6 +36,13 @@
   --acc-soft: light-dark(#e8f3ff, #192f4f);
   --bar: light-dark(#ffffffd9, #25262be0);
 
+  /* 3D 배근: 수직근, 수평근, 띠철근, U형 철근, 선택한 벽 */
+  --bar-v: light-dark(#d42a1e, #ff6a5c);
+  --bar-h: light-dark(#1240e0, #7d9bff);
+  --bar-tie: light-dark(#057a4b, #3fd394);
+  --bar-u: light-dark(#8a2be2, #c993ff);
+  --bar-pick: #f5b400;
+
   --sf:
     Inter, 'Pretendard Variable', -apple-system, BlinkMacSystemFont,
     'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
@@ -1677,7 +1684,7 @@ section[data-v='cad'].on {
 }
 
 /* 계산기는 페이지 전체가 스크롤되도록 도면용 고정 높이를 푼다. */
-#cad .workspace:has(.rebar, .details) {
+#cad .workspace:has(.rebar, .details, .wall3d) {
   height: auto;
   min-height: calc(100dvh - var(--bottom-bar));
 }
@@ -2111,4 +2118,242 @@ section[data-v='cad'].on {
 .figures .d-n {
   font-weight: 700;
   fill: var(--ink);
+}
+
+/* 도면 탭: 3D 배근 */
+.wall3d,
+.w3side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.wall3d {
+  padding-bottom: var(--gap);
+}
+
+.wall3d .cadopen[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.wall3d .group {
+  flex: none;
+}
+
+.w3main {
+  display: grid;
+  gap: var(--gap);
+}
+
+.w3view {
+  position: relative;
+  height: 52dvh;
+  min-height: 320px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--acc-soft);
+  touch-action: none;
+}
+
+.w3view canvas {
+  display: block;
+}
+
+.w3view .cadempty,
+.w3view .cadempty b {
+  color: var(--text);
+}
+
+.w3tools {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.w3tools button,
+.w3clear {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cell);
+  color: var(--ink);
+  font: 600 15px/1 var(--sf);
+}
+
+.w3tools button[aria-pressed='true'] {
+  background: var(--primary);
+  color: #fff;
+}
+
+.w3tools button:disabled {
+  color: var(--muted);
+}
+
+.w3clear {
+  align-self: start;
+  color: var(--sub);
+}
+
+.w3field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 160px);
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  font-size: 15px;
+}
+
+.w3field :is(input, select) {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--ink);
+  font: 500 16px/1.5 var(--sf);
+}
+
+.w3pick {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 5fr);
+  gap: 16px;
+}
+
+.w3pick .w3field {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.w3info {
+  margin: 0;
+  font-size: 15px;
+}
+
+.w3info > div {
+  display: grid;
+  grid-template-columns: 6.5em minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.w3info dt {
+  color: var(--sub);
+}
+
+.w3info dd {
+  margin: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.w3info dd[data-bar] {
+  font-weight: 700;
+}
+
+.w3info [data-bar='v'] {
+  color: var(--bar-v);
+}
+
+.w3info [data-bar='h'] {
+  color: var(--bar-h);
+}
+
+.w3info [data-bar='tie'] {
+  color: var(--bar-tie);
+}
+
+.w3info [data-bar='u'] {
+  color: var(--bar-u);
+}
+
+.w3cuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.w3cuts figure {
+  margin: 0;
+}
+
+.w3cuts figcaption {
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.w3cuts svg {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+}
+
+.w3notes {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+  word-break: keep-all;
+}
+
+ul.w3notes {
+  padding-left: calc(var(--inset) + 12px);
+}
+
+details > ul.w3notes {
+  padding-left: 1.1em;
+}
+
+.wall3d summary {
+  min-height: 32px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (min-width: 1024px) {
+  .w3main:has(.w3side) {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+
+  .w3view {
+    position: sticky;
+    top: 16px;
+    height: calc(100dvh - 260px);
+  }
+}
+
+@media (max-width: 374px) {
+  #cad .seg :is(button, label) {
+    font-size: 12.5px;
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+  }
+
+  .w3pick {
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .w3pick .w3field {
+    gap: 8px;
+  }
+
+  .w3pick select {
+    padding: 0 4px 0 10px;
+  }
+
+  .w3tools {
+    gap: 6px;
+  }
+
+  .w3tools button {
+    padding: 0 9px;
+    font-size: 14px;
+  }
 }
