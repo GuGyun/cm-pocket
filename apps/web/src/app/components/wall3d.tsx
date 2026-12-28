@@ -5,6 +5,7 @@ import { ColumnInfo } from '~/app/components/column-info';
 import { Segments } from '~/app/components/segments';
 import { endNames, sideName, WallSection } from '~/app/components/wall-section';
 import { placeColumns, trimWalls } from '~/lib/wall3d/column-layout';
+import { overlapWalls } from '~/lib/wall3d/column-walls';
 import { findColumns } from '~/lib/wall3d/columns';
 import {
   floorName,
@@ -173,6 +174,13 @@ function Info({
       );
     }
 
+    if (wall.column) {
+      items.push([
+        '기둥과 겹침',
+        `${wall.column.mark}와 겹쳐 벽 철근과 기둥 철근을 모두 배근. 벽 길이는 ${wall.column.drawn ? '도면의 벽 윤곽(점선 포함) 기준' : '따로 그린 윤곽이 없어 기둥 폭으로 가정, 확인 필요'}`,
+      ]);
+    }
+
     items.push(['근거', `${row.source}, ${row.mark}의 ${row.floors} 행`]);
   } else {
     let reason = '평면도에 부호가 없는 벽입니다. 확인 필요';
@@ -314,7 +322,14 @@ export function Wall3d() {
       (mark) => rowFor(rows, mark, floor)?.thickness,
     );
     const pillars = findColumns(plan.floorplan, project.columns, floor);
-    const placed = placeWalls(trimWalls(found.walls, pillars.columns), (mark) =>
+    const merged = overlapWalls(
+      trimWalls(found.walls, pillars.columns),
+      found.missing,
+      pillars.columns,
+      plan.floorplan,
+      (mark) => rowFor(rows, mark, floor)?.thickness,
+    );
+    const placed = placeWalls(merged.walls, (mark) =>
       rowFor(rows, mark, floor),
     );
 
@@ -326,7 +341,7 @@ export function Wall3d() {
         floor,
         placed.length,
       ),
-      missing: [...found.missing, ...pillars.missing],
+      missing: [...merged.missing, ...pillars.missing],
       unknownColumns: pillars.unknown,
     };
   }, [plan, rows, project.columns, floor]);

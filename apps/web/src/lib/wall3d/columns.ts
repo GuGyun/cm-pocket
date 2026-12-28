@@ -297,7 +297,7 @@ export const columnRowFor = (rows: ColumnRow[], mark: string, floor: number) =>
   rows.find((r) => r.mark === mark && r.from <= floor && r.to >= floor);
 
 /** 같은 줄에 놓인 선을 모아 어디까지 그려져 있는지 재는 표 */
-function edgeLines(points: number[][], from: 0 | 1) {
+export function edgeLines(points: number[][], from: 0 | 1) {
   const lines = new Map<number, [number, number][]>();
   const other = from ? 0 : 1;
 
