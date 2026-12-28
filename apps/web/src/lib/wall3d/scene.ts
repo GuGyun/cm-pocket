@@ -320,7 +320,8 @@ const pair = (bars: Bar[], from: number, to: number) => {
 const level = (levels: number[], f: number) =>
   levels[Math.min(levels.length - 1, Math.floor(levels.length * f))] ?? 0;
 
-const TOUCH_SPEED = 0.25;
+const TOUCH_ROTATE = 0.25;
+const TOUCH_PAN = 0.6;
 
 export function createScene(box: HTMLElement, onPick: (id: number) => void) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -811,9 +812,9 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     'pointerdown',
     (e) => {
       // 손가락은 마우스보다 크게 움직이므로 회전과 이동을 늦춘다. 두 손가락 확대는 그대로 둔다
-      const speed = e.pointerType === 'touch' ? TOUCH_SPEED : 1;
-      controls.rotateSpeed = speed;
-      controls.panSpeed = speed;
+      const touch = e.pointerType === 'touch';
+      controls.rotateSpeed = touch ? TOUCH_ROTATE : 1;
+      controls.panSpeed = touch ? TOUCH_PAN : 1;
       down = e.button === 0 ? [e.clientX, e.clientY] : undefined;
     },
     { signal },
