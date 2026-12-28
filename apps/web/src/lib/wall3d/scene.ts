@@ -22,8 +22,11 @@ export interface View {
   walls: Placed[];
   columns: PlacedColumn[];
   params: Params;
+  /** 정보를 보고 있는 부재 */
   selected: number;
-  /** 선택한 부재만 보기 */
+  /** 고른 부재. 하나씩 볼 때는 selected와 같다 */
+  chosen: number[];
+  /** 고른 부재만 보기 */
   solo: boolean;
   concrete: boolean;
   /** 철근 표시 굵기 배율 */
@@ -36,6 +39,23 @@ type Colors = Record<
 >;
 
 const FONT = "'Pretendard Variable','Noto Sans KR','Malgun Gothic',sans-serif";
+
+const boundsOf = (walls: Placed[], columns: PlacedColumn[], top: number) => {
+  const bounds = new THREE.Box3();
+
+  for (const y of [0, top]) {
+    for (const w of walls) {
+      bounds.expandByPoint(place(w, 0, y, 0));
+      bounds.expandByPoint(place(w, w.u1 - w.u0, y, 0));
+    }
+
+    for (const w of columns) {
+      bounds.expandByPoint(place(frameOf(w), 0, y, 0));
+    }
+  }
+
+  return bounds;
+};
 
 function free(object: THREE.Object3D) {
   object.traverse((o) => {
@@ -452,12 +472,16 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     root.add(sprite);
   };
 
+  // 고른 것만 볼 때는 그 가운데 정보를 보고 있는 부재를 강조한다
+  const marked = (id: number) =>
+    view?.solo ? id === view.selected : Boolean(view?.chosen.includes(id));
+
   const tag = (
     member: { id: number; mark: string; row?: unknown },
     at: THREE.Vector3,
     ink: THREE.Color,
   ) => {
-    const on = member.id === view?.selected;
+    const on = marked(member.id);
     const image = document.createElement('canvas');
     image.width = 256;
     image.height = 80;
@@ -622,7 +646,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     plain: number,
     c: Colors,
   ) => {
-    const on = id === view?.selected;
+    const on = marked(id);
     const [x, y, z] = size;
     const geometry = new THREE.BoxGeometry(x / 1e3, y / 1e3, z / 1e3);
     let opacity = 0;
@@ -705,7 +729,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       return;
     }
 
-    const { walls, columns, params, selected, solo, bold } = view;
+    const { walls, columns, params, selected, chosen, solo, bold } = view;
     const clear = params.height - params.slab;
     const c = colors();
     const vertical: Rod[] = [];
@@ -714,9 +738,9 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     const taken = new Set<string>();
 
     for (const wall of walls) {
-      const on = wall.id === selected;
+      const noted = solo && wall.id === selected;
 
-      if (solo && !on) {
+      if (solo && !chosen.includes(wall.id)) {
         continue;
       }
 
@@ -731,7 +755,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
         c,
       );
 
-      if (!solo && wall.mark) {
+      if (!noted && wall.mark) {
         tag(wall, place(wall, length / 2, params.height + 500, 0), c.ink);
       }
 
@@ -785,13 +809,13 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
         }
       }
 
-      if (solo) {
+      if (noted) {
         annotate(wall, l, params, c);
       }
     }
 
     for (const column of columns) {
-      if (solo && column.id !== selected) {
+      if (solo && !chosen.includes(column.id)) {
         continue;
       }
 
@@ -827,7 +851,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
         );
       }
 
-      if (solo) {
+      if (solo && column.id === selected) {
         annotateColumn(column, l, params, c);
       } else {
         tag(column, place(frame, 0, params.height + 500, 0), c.ink);
@@ -846,7 +870,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     draw();
   };
 
-  /** 층 전체 또는 선택한 부재가 화면에 차도록 시점을 옮긴다 */
+  /** 층 전체 또는 고른 부재가 화면에 차도록 시점을 옮긴다 */
   const look = (all: boolean) => {
     const wall = view?.walls.find((w) => w.id === view?.selected);
     const column = view?.columns.find((w) => w.id === view?.selected);
@@ -855,7 +879,17 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     let center = new THREE.Vector3(0, 1, 0);
     let radius = 12;
 
-    if (!all && wall) {
+    if (!all && view?.solo && view.chosen.length > 1) {
+      const { chosen } = view;
+      const bounds = boundsOf(
+        view.walls.filter((w) => chosen.includes(w.id)),
+        view.columns.filter((w) => chosen.includes(w.id)),
+        height,
+      );
+      bounds.getCenter(center);
+      radius = bounds.getSize(new THREE.Vector3()).length() * 0.5;
+      direction.set(0.35, 0.55, 1);
+    } else if (!all && wall) {
       const narrow = box.clientWidth < 800;
       center = place(wall, (wall.u1 - wall.u0) / 2, height / 2, 0);
       radius =
@@ -873,17 +907,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       radius = (height / 1e3) * (box.clientWidth < 800 ? 0.95 : 0.75);
       direction.set(0.55, 0.4, 1);
     } else if (view && view.walls.length + view.columns.length) {
-      const bounds = new THREE.Box3();
-
-      for (const w of view.walls) {
-        bounds.expandByPoint(place(w, 0, 0, 0));
-        bounds.expandByPoint(place(w, w.u1 - w.u0, 0, 0));
-      }
-
-      for (const w of view.columns) {
-        bounds.expandByPoint(place(frameOf(w), 0, 0, 0));
-      }
-
+      const bounds = boundsOf(view.walls, view.columns, 0);
       bounds.getCenter(center);
       radius = Math.max(3, bounds.getSize(new THREE.Vector3()).length() * 0.42);
     }

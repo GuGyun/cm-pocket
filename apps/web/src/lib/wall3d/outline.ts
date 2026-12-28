@@ -21,6 +21,9 @@ interface Piece extends Line {
 const SNAP = 4;
 const GAP = 25;
 const TOUCH = 78;
+/** 오픈 구간의 최소 길이와, 표시선이 벽 면에서 벗어나도 되는 거리 */
+const MIN_OPENING = 300;
+const FACE = 15;
 const MIN_WALL = 140;
 const MAX_WALL = 330;
 
@@ -131,6 +134,55 @@ function piecesAlong(points: number[], axis: Axis) {
   return { walls, thin };
 }
 
+type Opening = Omit<Piece, 'id' | 'mark'>;
+
+/** 벽 두 면을 잇는 대각선은 오픈 구간 표시다. 그 구간을 뺀 벽 조각만 남긴다 */
+function withoutOpenings(pieces: Piece[], points: number[]) {
+  const openings: Opening[] = [];
+  const slants: [number, number, number, number][] = [];
+
+  for (let i = 0; i + 3 < points.length; i += 4) {
+    const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points.slice(i, i + 4);
+
+    if (Math.abs(x1 - x0) > SNAP && Math.abs(y1 - y0) > SNAP) {
+      slants.push([x0, y0, x1, y1]);
+    }
+  }
+
+  const walls = pieces.flatMap((p) => {
+    let parts: Piece[] = [p];
+
+    for (const [x0, y0, x1, y1] of slants) {
+      const [u0, u1, v0, v1] =
+        p.axis === 'h' ? [x0, x1, y0, y1] : [y0, y1, x0, x1];
+      const lo = Math.min(u0, u1);
+      const hi = Math.max(u0, u1);
+
+      if (
+        hi - lo < MIN_OPENING ||
+        Math.abs(Math.min(v0, v1) - p.a) > FACE ||
+        Math.abs(Math.max(v0, v1) - p.b) > FACE
+      ) {
+        continue;
+      }
+
+      openings.push({ axis: p.axis, at: 0, lo, hi, a: p.a, b: p.b });
+      parts = parts.flatMap((q) =>
+        lo >= q.hi || hi <= q.lo
+          ? [q]
+          : [
+              { ...q, hi: lo },
+              { ...q, lo: hi },
+            ].filter((r) => r.hi - r.lo > GAP),
+      );
+    }
+
+    return parts;
+  });
+
+  return { walls, openings };
+}
+
 interface Mark {
   s: string;
   x: number;
@@ -158,13 +210,19 @@ function wallMarks(text: Floorplan['text']) {
 
 /** thicknessOf: 일람표의 벽 두께. 일람표가 없으면 undefined */
 export function findWalls(
-  floorplan: Pick<Floorplan, 'wall' | 'text'>,
+  floorplan: Floorplan,
   thicknessOf: (mark: string) => number | undefined,
 ): { walls: Wall[]; missing: string[] } {
   const along = {
     h: piecesAlong(floorplan.wall, 'h'),
     v: piecesAlong(floorplan.wall, 'v'),
   };
+  const cut = {
+    h: withoutOpenings(along.h.walls, floorplan.line),
+    v: withoutOpenings(along.v.walls, floorplan.line),
+  };
+  along.h.walls = cut.h.walls;
+  along.v.walls = cut.v.walls;
   const all = [...along.h.walls, ...along.v.walls];
   for (const [id, p] of all.entries()) {
     p.id = id;
@@ -200,6 +258,37 @@ export function findWalls(
     if (!matched.has(n) && piece.mark < 0) {
       matched.set(n, piece);
       piece.mark = n;
+    }
+  }
+
+  // 오픈 구간 옆에 적힌 부호는 그 구간과 맞닿은 벽의 것이다
+  for (const [n, m] of marks.entries()) {
+    const [u, v] = m.axis === 'h' ? [m.x, m.y] : [m.y, m.x];
+    const th = thicknessOf(m.s);
+
+    if (matched.has(n)) {
+      continue;
+    }
+
+    const [near] = cut[m.axis].openings
+      .filter(
+        (o) => u > o.lo && u < o.hi && Math.abs((o.a + o.b) / 2 - v) < 928,
+      )
+      .flatMap((o) =>
+        along[m.axis].walls.filter(
+          (p) =>
+            p.mark < 0 &&
+            Math.abs(p.a - o.a) < FACE &&
+            Math.abs(p.b - o.b) < FACE &&
+            (!th || Math.abs(thick(p) - th) <= FACE) &&
+            (Math.abs(p.hi - o.lo) < TOUCH || Math.abs(p.lo - o.hi) < TOUCH),
+        ),
+      )
+      .sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
+
+    if (near) {
+      matched.set(n, near);
+      near.mark = n;
     }
   }
 

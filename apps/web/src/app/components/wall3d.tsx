@@ -1,4 +1,4 @@
-import { CubeIcon, FolderOpenIcon } from '@phosphor-icons/react';
+import { CubeIcon, FolderOpenIcon, XIcon } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ColumnInfo } from '~/app/components/column-info';
@@ -54,6 +54,45 @@ const mm = (value: number) => Math.round(value).toLocaleString('ko-KR');
 
 type Reading = Pick<Project, 'plans' | 'rows' | 'columns'>;
 type Mode = 'all' | 'wall' | 'column';
+
+/** 고른 부재. many면 여러 개를 골라 group에 모은다 */
+interface Choice {
+  picked: number;
+  many: boolean;
+  group: number[];
+  solo: boolean;
+}
+
+const nothing: Choice = { picked: -1, many: false, group: [], solo: false };
+
+function addMember(old: Choice, id: number): Choice {
+  return {
+    ...old,
+    picked: id,
+    group:
+      old.many && id >= 0 && !old.group.includes(id)
+        ? [...old.group, id]
+        : old.group,
+  };
+}
+
+function keepMembers(old: Choice, keep: (id: number) => boolean): Choice {
+  const group = old.group.filter(keep);
+  const picked = keep(old.picked) ? old.picked : -1;
+
+  return {
+    ...old,
+    group,
+    picked,
+    solo: old.solo && (old.many ? group.length > 0 : picked >= 0),
+  };
+}
+
+/** 화면에서 부재를 눌렀을 때. 여러 개를 고르는 중에 한 번 더 누르면 뺀다 */
+const tapMember = (old: Choice, id: number) =>
+  old.many && !old.solo && old.group.includes(id)
+    ? keepMembers(old, (m) => m !== id)
+    : addMember(old, id);
 
 interface Span {
   mark: string;
@@ -298,9 +337,8 @@ export function Wall3d() {
   const [project, setProject] = useState<Project>(empty);
   const [status, setStatus] = useState('');
   const [notes, setNotes] = useState<string[]>([]);
-  const [picked, setPicked] = useState(-1);
+  const [choice, setChoice] = useState(nothing);
   const [mode, setMode] = useState<Mode>('all');
-  const [solo, setSolo] = useState(false);
   const [concrete, setConcrete] = useState(true);
   const [bold, setBold] = useState(1);
   const [failed] = useState(
@@ -310,6 +348,7 @@ export function Wall3d() {
   const scene = useRef<ReturnType<typeof createScene>>(null);
   const looked = useRef<Placed[]>(null);
   const { plans, rows, floor, params } = project;
+  const { picked, many, group, solo } = choice;
   const plan = plans.find((p) => p.from <= floor && p.to >= floor);
 
   const { walls, columns, missing, unknownColumns } = useMemo(() => {
@@ -361,12 +400,21 @@ export function Wall3d() {
   // 도면이나 층이 바뀌면 고른 벽을 푼다
   if (shown !== walls) {
     setShown(walls);
-    setPicked(-1);
-    setSolo(false);
+    setChoice(nothing);
   }
 
   const wall = walls[picked];
   const column = columns.find((c) => c.id === picked);
+  const memberOf = (id: number) =>
+    walls[id] ?? columns.find((c) => c.id === id);
+  let soloName = column ? '이 기둥만 보기' : '이 벽만 보기';
+
+  if (many) {
+    soloName = group.length
+      ? `고른 ${group.length}개만 보기`
+      : '고른 것만 보기';
+  }
+
   const layout = useMemo(
     () => (wall ? layoutWall(wall, params) : undefined),
     [wall, params],
@@ -402,7 +450,9 @@ export function Wall3d() {
       return;
     }
 
-    scene.current = createScene(box.current, setPicked);
+    scene.current = createScene(box.current, (id) =>
+      setChoice((old) => tapMember(old, id)),
+    );
 
     return () => {
       scene.current?.dispose();
@@ -420,7 +470,8 @@ export function Wall3d() {
       ...view,
       params,
       selected: picked,
-      solo: solo && picked >= 0,
+      chosen: many ? group : [picked],
+      solo,
       concrete,
       bold,
     });
@@ -430,7 +481,7 @@ export function Wall3d() {
       looked.current = walls;
       scene.current?.look(true);
     }
-  }, [view, walls, params, picked, solo, concrete, bold]);
+  }, [view, walls, params, picked, many, group, solo, concrete, bold]);
 
   async function open(files: File[]) {
     if (!files.length || status) {
@@ -542,8 +593,9 @@ export function Wall3d() {
             <select
               value={picked}
               onChange={(e) => {
-                setPicked(Number(e.target.value));
-                // 새로 고른 벽이 그려진 다음 그 벽으로 옮긴다
+                const id = Number(e.target.value);
+                setChoice((old) => addMember(old, id));
+                // 새로 고른 부재가 그려진 다음 그쪽으로 옮긴다
                 requestAnimationFrame(() => scene.current?.look(false));
               }}
             >
@@ -584,16 +636,53 @@ export function Wall3d() {
                 const next = value as Mode;
                 setMode(next);
 
-                // 숨긴 부재를 고르고 있었으면 선택을 푼다. 보던 시점은 그대로 둔다
-                if (
-                  (next === 'wall' && column) ||
-                  (next === 'column' && wall)
-                ) {
-                  setPicked(-1);
-                  setSolo(false);
-                }
+                // 숨긴 부재는 고른 데서 뺀다. 보던 시점은 그대로 둔다
+                setChoice((old) =>
+                  keepMembers(
+                    old,
+                    (id) =>
+                      next === 'all' || id < walls.length === (next === 'wall'),
+                  ),
+                );
               }}
             />
+          )}
+          {many && (
+            <div className="w3chips">
+              {group.map((id) => {
+                const { name } = memberOf(id) ?? { name: '' };
+
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    aria-label={`${name} 빼기`}
+                    onClick={() =>
+                      setChoice((old) => keepMembers(old, (m) => m !== id))
+                    }
+                  >
+                    {name}
+                    <XIcon size={14} weight="bold" aria-hidden />
+                  </button>
+                );
+              })}
+              {group.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChoice((old) => keepMembers(old, () => false))
+                  }
+                >
+                  모두 빼기
+                </button>
+              )}
+              {!group.length && (
+                <p className="foot">
+                  화면이나 부재 목록에서 볼 것을 차례로 고르세요. 화면에서 한 번
+                  더 누르면 빠집니다.
+                </p>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -619,21 +708,35 @@ export function Wall3d() {
               <button
                 type="button"
                 aria-pressed={solo}
-                disabled={!wall && !column}
+                disabled={many ? !group.length : !wall && !column}
                 onClick={() => {
-                  setSolo(!solo);
+                  setChoice({ ...choice, solo: !solo });
 
                   if (!solo) {
                     requestAnimationFrame(() => scene.current?.look(false));
                   }
                 }}
               >
-                {column ? '이 기둥만 보기' : '이 벽만 보기'}
+                {soloName}
+              </button>
+              <button
+                type="button"
+                aria-pressed={many}
+                onClick={() =>
+                  setChoice({
+                    picked,
+                    many: !many,
+                    group: many || picked < 0 ? [] : [picked],
+                    solo: false,
+                  })
+                }
+              >
+                여러 개 고르기
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setSolo(false);
+                  setChoice({ ...choice, solo: false });
                   scene.current?.look(true);
                 }}
               >
@@ -816,6 +919,9 @@ export function Wall3d() {
                 <li>
                   벽 끝은 구조일반사항 5.2의 일자형, T형, 모서리로 나누어
                   U-BAR를 넣습니다. 끝 형태는 벽 윤곽으로 자동 판정합니다.
+                </li>
+                <li>
+                  벽 두 면을 잇는 사선은 오픈 구간으로 보고 배근에서 뺍니다.
                 </li>
                 <li>
                   수평근에 (*)가 붙은 벽은 5.3.8 기둥식 배근, 길이 1m 이하 벽은
