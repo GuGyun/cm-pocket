@@ -1,0 +1,713 @@
+import { CubeIcon, FolderOpenIcon } from '@phosphor-icons/react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+
+import { endNames, sideName, WallSection } from '~/app/components/wall-section';
+import {
+  floorName,
+  floorRange,
+  floorsIn,
+  parseFloors,
+} from '~/lib/wall3d/floors';
+import {
+  isTied,
+  type Layout,
+  layoutWall,
+  type Params,
+  parseBar,
+  type Placed,
+  placeWalls,
+} from '~/lib/wall3d/layout';
+import { findWalls } from '~/lib/wall3d/outline';
+import { readFiles } from '~/lib/wall3d/read';
+import { createScene } from '~/lib/wall3d/scene';
+import { rowFor } from '~/lib/wall3d/schedule';
+import {
+  clearProject,
+  loadProject,
+  type Project,
+  saveProject,
+} from '~/lib/wall3d/store';
+
+const defaults: Params = {
+  height: 2900,
+  slab: 210,
+  cover: 20,
+  layers: 2,
+  outer: 'h',
+};
+
+const empty: Project = { plans: [], rows: [], floor: 1, params: defaults };
+
+const mm = (value: number) => Math.round(value).toLocaleString('ko-KR');
+
+/** 새로 읽은 도면을 합친다. 같은 층 평면도와 같은 부호·층의 배근은 새것으로 바꾼다 */
+function merge(old: Project, { plans, rows }: Pick<Project, 'plans' | 'rows'>) {
+  const next: Project = {
+    ...old,
+    plans: [
+      ...old.plans.filter(
+        (p) => !plans.some((n) => n.from <= p.to && n.to >= p.from),
+      ),
+      ...plans,
+    ].sort((a, b) => a.from - b.from),
+    rows: [
+      ...old.rows.filter(
+        (r) =>
+          !rows.some(
+            (n) => n.mark === r.mark && n.from <= r.to && n.to >= r.from,
+          ),
+      ),
+      ...rows,
+    ],
+  };
+  const covered = (floor: number) =>
+    next.plans.some((p) => p.from <= floor && p.to >= floor);
+
+  if (!covered(next.floor)) {
+    next.floor = covered(1) ? 1 : (next.plans[0]?.from ?? 1);
+  }
+
+  return next;
+}
+
+function Info({
+  wall,
+  layout,
+  hasSchedule,
+  floor,
+}: {
+  wall: Placed;
+  layout?: Layout;
+  hasSchedule: boolean;
+  floor: number;
+}) {
+  const items: [string, ReactNode, string?][] = [];
+  const { row } = wall;
+
+  if (row && layout) {
+    const { ubars, ties, vertical, horizontal, layers } = layout;
+    const size = `HD${parseBar(row.h).size}`;
+    const count = ubars.reduce((sum, b) => sum + b.levels.length, 0);
+    const off = Math.abs(row.thickness - wall.measured) > 15;
+    items.push(
+      ['수직근', row.v, 'v'],
+      ['수평근', row.h, 'h'],
+      [
+        '두께',
+        `일람표 ${row.thickness}mm, 도면 ${wall.measured}mm${off ? ' (불일치, 확인 필요)' : ''}`,
+      ],
+      ['길이', `약 ${mm(layout.length)}mm (도면 선 기준)`],
+      [
+        '철근 개수',
+        [
+          `수직 ${vertical.length * layers}개`,
+          !layout.short && `수평 ${horizontal.length * layers}개`,
+          count > 0 && `U-BAR ${count}개`,
+          ties && `띠철근 ${ties.paths.length * ties.levels.length}개`,
+        ]
+          .filter(Boolean)
+          .join(', '),
+      ],
+    );
+
+    for (const end of [0, 1] as const) {
+      const { kind, mate } = wall.ends[end];
+      const bar = ubars.find((b) => b.end === end);
+      const with_ = mate ? `, ${mate.mark || '부호 없는 벽'}` : '';
+      const skip = bar?.alternate ? ' (간격이 같아 한 단씩 걸러)' : '';
+      items.push([
+        `${sideName(wall, end)} 끝`,
+        `${endNames[kind]}${with_}. ${bar ? `U-BAR ${size} @${bar.spacing}${skip}` : 'U-BAR 없음'}`,
+        bar ? 'u' : undefined,
+      ]);
+    }
+
+    if (count) {
+      items.push([
+        'U-BAR 겹침',
+        layout.short
+          ? '길이 1m 이하라 곧은 수평근 대신 마주 보는 2개를 겹침 (5.3.7)'
+          : `수평근과 B급 이음 ${mm(layout.lap)}mm${layout.leg < layout.lap ? ` (벽이 짧아 ${mm(layout.leg)}mm)` : ''}`,
+      ]);
+    }
+
+    if (ties) {
+      const [thickness, bar, spacing] = ties.limits;
+      items.push(
+        ['배근 방식', '기둥식 배근 적용 벽체 (5.3.8)'],
+        [
+          '띠철근',
+          `${size} @${ties.spacing}, ${ties.every === 2 ? '수직근 하나 건너 하나' : '수직근마다'}`,
+          'tie',
+        ],
+        [
+          '띠철근 간격',
+          `두께 ${thickness}, 수직근 지름 기준 ${bar}, 수평근 간격 ${spacing} 중 최솟값`,
+        ],
+        [
+          '수직근 순간격',
+          `최대 약 ${mm(ties.gap)}mm (150mm ${ties.gap < 150 ? '미만' : '이상'})`,
+        ],
+      );
+    }
+
+    items.push(['근거', `${row.source}, ${row.mark}의 ${row.floors} 행`]);
+  } else {
+    let reason = '평면도에 부호가 없는 벽입니다. 확인 필요';
+
+    if (wall.mark) {
+      reason = hasSchedule
+        ? `일람표에 ${wall.mark}의 ${floorName(floor)} 배근이 없습니다. 확인 필요`
+        : '벽체일람표를 넣으면 배근이 나옵니다';
+    }
+
+    items.push(
+      ['배근', reason],
+      ['두께', `도면 ${wall.measured}mm`],
+      ['길이', `약 ${mm(wall.u1 - wall.u0)}mm (도면 선 기준)`],
+    );
+  }
+
+  return (
+    <dl className="w3info">
+      {items.map(([name, value, color]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd data-bar={color}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+
+  const commit = () => {
+    const next = Math.min(max, Math.max(min, Number(text) || value));
+    setText(String(next));
+    onChange(next);
+  };
+
+  return (
+    <label className="w3field">
+      <span>{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        step={step}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit();
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+function PlanList({
+  project,
+  onFloors,
+}: {
+  project: Project;
+  onFloors: (id: string, from: number, to: number) => void;
+}) {
+  return (
+    <details className="group">
+      <summary>
+        읽은 도면 (평면도 {project.plans.length}개, 일람표 {project.rows.length}
+        줄)
+      </summary>
+      {project.plans.map((plan) => (
+        <label className="w3field" key={plan.id}>
+          <span>{plan.title}</span>
+          <input
+            defaultValue={floorRange(plan.from, plan.to)}
+            key={floorRange(plan.from, plan.to)}
+            aria-label={`${plan.title} 층`}
+            onBlur={(e) => {
+              const floors = parseFloors(e.target.value);
+
+              if (floors) {
+                onFloors(plan.id, ...floors);
+              } else {
+                e.target.value = floorRange(plan.from, plan.to);
+              }
+            }}
+          />
+        </label>
+      ))}
+      <p className="foot">
+        층을 잘못 읽었으면 칸을 눌러 고치세요. 예: B1, 3, 4~19
+      </p>
+    </details>
+  );
+}
+
+export function Wall3d() {
+  const [project, setProject] = useState<Project>(empty);
+  const [status, setStatus] = useState('');
+  const [notes, setNotes] = useState<string[]>([]);
+  const [picked, setPicked] = useState(-1);
+  const [solo, setSolo] = useState(false);
+  const [concrete, setConcrete] = useState(true);
+  const [bold, setBold] = useState(1);
+  const [failed] = useState(
+    () => !document.createElement('canvas').getContext('webgl2'),
+  );
+  const box = useRef<HTMLDivElement>(null);
+  const scene = useRef<ReturnType<typeof createScene>>(null);
+  const looked = useRef<Placed[]>(null);
+  const { plans, rows, floor, params } = project;
+  const plan = plans.find((p) => p.from <= floor && p.to >= floor);
+
+  const { walls, missing } = useMemo(() => {
+    if (!plan) {
+      return { walls: [], missing: [] };
+    }
+
+    const found = findWalls(
+      plan.floorplan,
+      (mark) => rowFor(rows, mark, floor)?.thickness,
+    );
+
+    return {
+      walls: placeWalls(found.walls, (mark) => rowFor(rows, mark, floor)),
+      missing: found.missing,
+    };
+  }, [plan, rows, floor]);
+
+  const [shown, setShown] = useState(walls);
+
+  // 도면이나 층이 바뀌면 고른 벽을 푼다
+  if (shown !== walls) {
+    setShown(walls);
+    setPicked(-1);
+    setSolo(false);
+  }
+
+  const wall = walls[picked];
+  const layout = useMemo(
+    () => (wall ? layoutWall(wall, params) : undefined),
+    [wall, params],
+  );
+
+  const update = (next: Project) => {
+    setProject(next);
+    saveProject(next).catch(() =>
+      setNotes((old) => [
+        ...old,
+        '이 기기에 저장하지 못했습니다. 앱을 닫으면 도면을 다시 넣어야 합니다',
+      ]),
+    );
+  };
+
+  useEffect(() => {
+    loadProject()
+      .then((saved) => {
+        if (saved) {
+          setProject(saved);
+        }
+      })
+      .catch(() => setNotes(['저장된 도면을 불러오지 못했습니다']));
+  }, []);
+
+  useEffect(() => {
+    if (!box.current || failed) {
+      return;
+    }
+
+    scene.current = createScene(box.current, setPicked);
+
+    return () => {
+      scene.current?.dispose();
+      scene.current = null;
+      looked.current = null;
+    };
+  }, [failed]);
+
+  useEffect(() => {
+    scene.current?.setPlan(plan?.floorplan);
+  }, [plan]);
+
+  useEffect(() => {
+    scene.current?.show({
+      walls,
+      params,
+      selected: picked,
+      solo: solo && picked >= 0,
+      concrete,
+      bold,
+    });
+
+    // 도면이나 층을 바꿨을 때만 전체가 보이게 하고, 그 밖에는 보던 시점을 지킨다
+    if (looked.current !== walls) {
+      looked.current = walls;
+      scene.current?.look(true);
+    }
+  }, [walls, params, picked, solo, concrete, bold]);
+
+  async function open(files: File[]) {
+    if (!files.length || status) {
+      return;
+    }
+
+    setStatus('도면을 여는 중');
+    const read = await readFiles(files, setStatus);
+    setStatus('');
+    setNotes(read.notes);
+
+    if (read.plans.length || read.rows.length) {
+      update(merge(project, read));
+    }
+  }
+
+  async function clear() {
+    try {
+      await clearProject();
+      setNotes([]);
+      setProject(empty);
+    } catch {
+      setNotes(['저장된 도면을 지우지 못했습니다']);
+    }
+  }
+
+  const marked = walls.filter((w) => w.mark);
+  const drawn = walls.filter((w) => w.row);
+  const unknown = [...new Set(marked.filter((w) => !w.row).map((w) => w.mark))];
+  const doubtful = drawn.filter((w) => Math.abs(w.thickness - w.measured) > 15);
+  const options = [...walls].sort(
+    (a, b) =>
+      Number(!a.row) - Number(!b.row) ||
+      Number(!a.mark) - Number(!b.mark) ||
+      a.name.localeCompare(b.name, 'en', { numeric: true }),
+  );
+  const set = (next: Partial<Params>) =>
+    update({ ...project, params: { ...params, ...next } });
+  let summary = '구조평면도와 벽체일람표를 한꺼번에 넣어 주세요';
+
+  if (plan) {
+    summary = rows.length
+      ? `${floorName(floor)} 벽 ${marked.length}곳 중 ${drawn.length}곳 배근`
+      : `${floorName(floor)} 벽 ${marked.length}곳. 벽체일람표를 넣어 주세요`;
+  } else if (rows.length) {
+    summary = `일람표 ${rows.length}줄. 구조평면도를 넣어 주세요`;
+  }
+
+  return (
+    <div className="wall3d">
+      <div className="cadbar">
+        <label className="btn pri cadopen" aria-disabled={Boolean(status)}>
+          <input
+            type="file"
+            multiple
+            accept=".pdf,.dwg,application/pdf,application/octet-stream"
+            disabled={Boolean(status)}
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = '';
+              open(files);
+            }}
+          />
+          <FolderOpenIcon weight="fill" size={20} aria-hidden />
+          도면 넣기
+        </label>
+        <output className="cadmeta">
+          <b>{status || plan?.title || 'PDF · DWG'}</b>
+          <span>{status ? '큰 DWG는 시간이 걸릴 수 있어요' : summary}</span>
+        </output>
+      </div>
+
+      {notes.length > 0 && (
+        <ul className="group w3notes" role="alert">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
+      {plan && (
+        <div className="group w3pick">
+          <label className="w3field">
+            <span>층</span>
+            <select
+              value={floor}
+              onChange={(e) =>
+                update({ ...project, floor: Number(e.target.value) })
+              }
+            >
+              {plans
+                .flatMap((p) => floorsIn(p.from, p.to))
+                .map((f) => (
+                  <option key={f} value={f}>
+                    {floorName(f)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="w3field">
+            <span>벽</span>
+            <select
+              value={picked}
+              onChange={(e) => {
+                setPicked(Number(e.target.value));
+                // 새로 고른 벽이 그려진 다음 그 벽으로 옮긴다
+                requestAnimationFrame(() => scene.current?.look(false));
+              }}
+            >
+              <option value={-1}>벽을 고르거나 눌러 주세요</option>
+              {options.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                  {isTied(w) && ' · 기둥식 (*)'}
+                  {w.mark && !w.row && ' · 배근 없음'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      <div className="w3main">
+        <div className="w3view" ref={box}>
+          {failed && (
+            <p className="cadempty" role="alert">
+              이 기기에서는 3D 화면을 열 수 없습니다
+            </p>
+          )}
+          {!plan && !failed && (
+            <div className="cadempty">
+              <CubeIcon size={52} weight="duotone" aria-hidden />
+              <b>도면을 넣어 주세요</b>
+              여러 층 평면도와 일람표를 함께 고를 수 있어요.
+              <br />
+              도면은 이 기기에서만 읽고 어디에도 올리지 않아요.
+            </div>
+          )}
+          {plan && (
+            <div className="w3tools">
+              <button
+                type="button"
+                aria-pressed={solo}
+                disabled={!wall}
+                onClick={() => {
+                  setSolo(!solo);
+
+                  if (!solo) {
+                    requestAnimationFrame(() => scene.current?.look(false));
+                  }
+                }}
+              >
+                이 벽만 보기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSolo(false);
+                  scene.current?.look(true);
+                }}
+              >
+                전체 보기
+              </button>
+              <button
+                type="button"
+                aria-pressed={concrete}
+                onClick={() => setConcrete(!concrete)}
+              >
+                콘크리트
+              </button>
+            </div>
+          )}
+        </div>
+
+        {plan && (
+          <div className="w3side">
+            {wall && (
+              <div className="group">
+                <h2 className="cap">{wall.name}</h2>
+                <Info
+                  wall={wall}
+                  layout={layout}
+                  hasSchedule={rows.length > 0}
+                  floor={floor}
+                />
+                {layout && (
+                  <WallSection
+                    wall={wall}
+                    walls={walls}
+                    layout={layout}
+                    params={params}
+                  />
+                )}
+              </div>
+            )}
+
+            <div className="group">
+              <h2 className="cap">직접 넣는 값</h2>
+              <NumberField
+                label="층고 (mm)"
+                key={`h${params.height}`}
+                value={params.height}
+                min={1000}
+                max={8000}
+                step={10}
+                onChange={(height) => set({ height })}
+              />
+              <NumberField
+                label="상부 슬래브 두께 (mm)"
+                key={`s${params.slab}`}
+                value={params.slab}
+                min={0}
+                max={900}
+                step={10}
+                onChange={(slab) => set({ slab })}
+              />
+              <NumberField
+                label="피복두께 (mm)"
+                key={`c${params.cover}`}
+                value={params.cover}
+                min={10}
+                max={80}
+                step={5}
+                onChange={(cover) => set({ cover })}
+              />
+              <label className="w3field">
+                <span>배근 열 수</span>
+                <select
+                  value={params.layers}
+                  onChange={(e) =>
+                    set({ layers: e.target.value === '1' ? 1 : 2 })
+                  }
+                >
+                  <option value={2}>복배근 (2열)</option>
+                  <option value={1}>단배근 (1열)</option>
+                </select>
+              </label>
+              <label className="w3field">
+                <span>바깥쪽 철근</span>
+                <select
+                  value={params.outer}
+                  onChange={(e) =>
+                    set({ outer: e.target.value === 'v' ? 'v' : 'h' })
+                  }
+                >
+                  <option value="h">수평근</option>
+                  <option value="v">수직근</option>
+                </select>
+              </label>
+              <label className="w3field">
+                <span>철근 표시 굵기</span>
+                <select
+                  value={bold}
+                  onChange={(e) => setBold(Number(e.target.value))}
+                >
+                  <option value={1}>실제 굵기</option>
+                  <option value={2}>2배</option>
+                  <option value={3}>3배</option>
+                </select>
+              </label>
+              <p className="foot">
+                층고와 슬래브 두께는 도면에서 읽지 않습니다. 처음 값은
+                임시값이니 층마다 확인해 넣으세요.
+              </p>
+            </div>
+
+            {(unknown.length > 0 ||
+              missing.length > 0 ||
+              doubtful.length > 0) &&
+              rows.length > 0 && (
+                <div className="group">
+                  <h2 className="cap">확인할 벽</h2>
+                  <dl className="w3info">
+                    {unknown.length > 0 && (
+                      <div>
+                        <dt>일람표에 없음</dt>
+                        <dd>{unknown.join(', ')}</dd>
+                      </div>
+                    )}
+                    {missing.length > 0 && (
+                      <div>
+                        <dt>윤곽 못 찾음</dt>
+                        <dd>{[...new Set(missing)].join(', ')}</dd>
+                      </div>
+                    )}
+                    {doubtful.length > 0 && (
+                      <div>
+                        <dt>두께 다름</dt>
+                        <dd>{doubtful.map((w) => w.name).join(', ')}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+              )}
+
+            <PlanList
+              project={project}
+              onFloors={(id, from, to) =>
+                update({
+                  ...project,
+                  floor: from,
+                  plans: plans
+                    .map((p) => (p.id === id ? { ...p, from, to } : p))
+                    .sort((a, b) => a.from - b.from),
+                })
+              }
+            />
+
+            <details className="group">
+              <summary>배근 기준과 한계</summary>
+              <ul className="w3notes">
+                <li>
+                  검측 판정용이 아닙니다. 최종 확인은 승인된 도면으로 하세요.
+                </li>
+                <li>
+                  벽 끝은 구조일반사항 5.2의 일자형, T형, 모서리로 나누어
+                  U-BAR를 넣습니다. 끝 형태는 벽 윤곽으로 자동 판정합니다.
+                </li>
+                <li>
+                  수평근에 (*)가 붙은 벽은 5.3.8 기둥식 배근, 길이 1m 이하 벽은
+                  5.3.7에 따라 U-BAR 2개를 마주 겹칩니다.
+                </li>
+                <li>
+                  U-BAR 겹침은 B급 이음길이(벽체, 27MPa)이고, 띠철근 갈고리
+                  길이는 5.3.8에 치수가 없어 5.3.9의 6db를 썼습니다.
+                </li>
+                <li>
+                  수직근 정착과 이음, 개구부 보강은 아직 표시하지 않습니다.
+                </li>
+                <li>
+                  한 번에 한 동만 다룹니다. 다른 동을 볼 때는 먼저 도면을
+                  지우세요.
+                </li>
+              </ul>
+            </details>
+
+            <button type="button" className="w3clear" onClick={clear}>
+              저장된 도면 지우기
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

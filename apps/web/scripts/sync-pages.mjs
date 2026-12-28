@@ -23,12 +23,9 @@ for (const file of ['index.html', 'sw.js']) {
   await copyFile(path.join(client, file), path.join(root, file));
 }
 
-// Vite에서 만든 이전 진입점만 정리하고 다른 파일은 보존한다.
+// Vite에서 만든 이전 번들만 정리하고 다른 파일은 보존한다.
 for (const file of await readdir(assets)) {
-  if (
-    !bundles.includes(file) &&
-    /^(?:index|globals|page)-[\w-]{8}\.(?:css|js)$/u.test(file)
-  ) {
+  if (!bundles.includes(file) && /-[\w-]{8}\.(?:css|m?js)$/u.test(file)) {
     await unlink(path.join(assets, file));
   }
 }

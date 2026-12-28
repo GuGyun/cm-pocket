@@ -1,9 +1,15 @@
 import { BlueprintIcon, FolderOpenIcon } from '@phosphor-icons/react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { Details } from '~/app/components/details';
 import { Rebar } from '~/app/components/rebar';
 import { Segments } from '~/app/components/segments';
+
+// 3D와 PDF 해석기는 크기가 커서 열 때만 불러온다.
+const Wall3d = lazy(async () => {
+  const { Wall3d: component } = await import('~/app/components/wall3d');
+  return { default: component };
+});
 
 // 기존 도면 엔진은 전용 캔버스와 도구 모음만 제어한다.
 export function Cad() {
@@ -35,6 +41,7 @@ export function Cad() {
         onSelect={setPane}
         options={[
           ['cad', '도면 보기'],
+          ['wall3d', '3D 배근'],
           ['rebar', '정착·이음'],
           ['details', '구조일반사항'],
         ]}
@@ -130,6 +137,11 @@ export function Cad() {
         </div>
       </div>
 
+      {pane === 'wall3d' && (
+        <Suspense fallback={<p className="foot">3D 배근을 불러오는 중…</p>}>
+          <Wall3d />
+        </Suspense>
+      )}
       {pane === 'rebar' && <Rebar />}
       {pane === 'details' && <Details />}
     </>
