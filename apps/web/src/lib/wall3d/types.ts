@@ -56,6 +56,8 @@ export interface Floorplan {
   line: number[];
   /** 글자, x, y, 폭, 높이, 각도 */
   text: [string, number, number, number, number, number][];
+  /** 기초 평면도에만 있다: 기초를 그린 선, 말뚝 가운데, 주기에 적힌 매트 배근 */
+  base?: { line: number[]; piles: Point[]; mats: MatRow[] };
 }
 
 export interface Plan {
@@ -130,4 +132,58 @@ export interface Beam {
   u1: number;
   c: number;
   width: number;
+}
+
+/** 기초일람표 한 칸 */
+export interface BaseRow {
+  mark: string;
+  /** 독립기초(말뚝 포함), 줄기초, 매트 안 기둥 밑 보강 */
+  kind: 'pad' | 'strip' | 'mat';
+  /** 일람표 그림의 가로와 세로. 줄기초의 세로와 건축치수로 정하는 세로는 0 */
+  width: number;
+  length: number;
+  thickness: number;
+  /** 기둥에서 기초 끝까지 먼 쪽 거리: 가로, 세로 */
+  reach: [number, number];
+  /** 그림에서 가로로 놓인 철근과 세로로 놓인 철근 */
+  across: BaseBar[];
+  down: BaseBar[];
+  /** 말뚝기초인지 */
+  piled: boolean;
+  /** 단면 그림에서 하부근 끝을 위로 꺾었는지 */
+  hooked: boolean;
+  source: string;
+}
+
+export interface BaseBar {
+  text: string;
+  side: 'top' | 'bottom';
+  /** B.ADD: 기본 배근에 더하는 철근 */
+  extra: boolean;
+}
+
+/** 평면도 주기에 적힌 매트기초의 두께와 기본 배근 */
+export interface MatRow {
+  marks: string[];
+  thickness: number;
+  bars: BaseBar[];
+}
+
+export type Point = [number, number];
+
+/** 평면도에서 찾은 기초 (mm). angle은 도면 오른쪽에서 시계 방향으로 잰 각도(라디안) */
+export interface Base {
+  mark: string;
+  /** 부호 글자가 있는지. 없으면 크기로 일람표를 찾은 것이다 */
+  marked: boolean;
+  kind: 'pad' | 'strip' | 'mat' | 'inner';
+  x: number;
+  y: number;
+  angle: number;
+  /** angle 방향의 폭과 직각 방향의 길이 */
+  width: number;
+  length: number;
+  /** 윤곽 */
+  outline: Point[];
+  piles: Point[];
 }

@@ -1,19 +1,24 @@
 import { CubeIcon, FolderOpenIcon, XIcon } from '@phosphor-icons/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import { BaseInfo } from '~/app/components/base-info';
 import { BeamInfo } from '~/app/components/beam-info';
 import { ColumnInfo } from '~/app/components/column-info';
 import { Segments } from '~/app/components/segments';
 import { endNames, sideName, WallSection } from '~/app/components/wall-section';
+import { findBases } from '~/lib/wall3d/base-find';
+import { placeBases } from '~/lib/wall3d/base-layout';
 import { placeBeams } from '~/lib/wall3d/beam-layout';
 import { findBeams } from '~/lib/wall3d/beams';
 import { placeColumns, trimWalls } from '~/lib/wall3d/column-layout';
 import { overlapWalls } from '~/lib/wall3d/column-walls';
 import { findColumns } from '~/lib/wall3d/columns';
 import {
+  BASE_FLOOR,
   floorName,
   floorRange,
   floorsIn,
+  isBaseFloor,
   parseFloors,
 } from '~/lib/wall3d/floors';
 import {
@@ -35,6 +40,7 @@ import {
   type Project,
   saveProject,
 } from '~/lib/wall3d/store';
+import type { Plan } from '~/lib/wall3d/types';
 
 const defaults: Params = {
   height: 2900,
@@ -42,6 +48,8 @@ const defaults: Params = {
   cover: 20,
   columnCover: 40,
   beamCover: 40,
+  baseCover: 75,
+  baseTop: 40,
   layers: 2,
   outer: 'h',
 };
@@ -51,14 +59,15 @@ const empty: Project = {
   rows: [],
   columns: [],
   beams: [],
+  bases: [],
   floor: 1,
   params: defaults,
 };
 
 const mm = (value: number) => Math.round(value).toLocaleString('ko-KR');
 
-type Reading = Pick<Project, 'plans' | 'rows' | 'columns' | 'beams'>;
-type Kind = 'wall' | 'column' | 'beam';
+type Reading = Pick<Project, 'plans' | 'rows' | 'columns' | 'beams' | 'bases'>;
+type Kind = 'wall' | 'column' | 'beam' | 'pad' | 'strip' | 'mat';
 type Mode = 'all' | Kind;
 
 /** 고른 부재. many면 여러 개를 골라 group에 모은다 */
@@ -115,8 +124,33 @@ const renew = <T extends Span>(old: T[], added: T[]) => [
   ...added,
 ];
 
+/** 기초 평면도는 층이 없으므로 제목마다 번호를 매긴다. 제목이 같으면 바꿔 넣는다 */
+function numberBases(old: Plan[], added: Plan[]) {
+  const titles = old
+    .filter((p) => isBaseFloor(p.from))
+    .sort((a, b) => b.from - a.from)
+    .map((p) => p.title);
+
+  return added.map((plan) => {
+    if (!isBaseFloor(plan.from)) {
+      return plan;
+    }
+
+    if (!titles.includes(plan.title)) {
+      titles.push(plan.title);
+    }
+
+    const floor = BASE_FLOOR - titles.indexOf(plan.title);
+    return { ...plan, from: floor, to: floor };
+  });
+}
+
 /** 새로 읽은 도면을 합친다. 같은 층 평면도는 새것으로 바꾼다 */
-function merge(old: Project, { plans, rows, columns, beams }: Reading) {
+function merge(
+  old: Project,
+  { plans: added, rows, columns, beams, bases }: Reading,
+) {
+  const plans = numberBases(old.plans, added);
   const next: Project = {
     ...old,
     plans: [
@@ -131,11 +165,26 @@ function merge(old: Project, { plans, rows, columns, beams }: Reading) {
       ...old.beams.filter((b) => !beams.some((n) => n.mark === b.mark)),
       ...beams,
     ],
+    bases: [
+      ...old.bases.filter(
+        (b) =>
+          !bases.some(
+            (n) =>
+              n.mark === b.mark && n.width === b.width && n.length === b.length,
+          ),
+      ),
+      ...bases,
+    ],
   };
   const covered = (floor: number) =>
     next.plans.some((p) => p.from <= floor && p.to >= floor);
 
-  if (!covered(next.floor)) {
+  const [first] = plans;
+
+  // 기초 평면도만 새로 넣었으면 바로 보여 준다
+  if (first && plans.every((p) => isBaseFloor(p.from))) {
+    next.floor = first.from;
+  } else if (!covered(next.floor)) {
     next.floor = covered(1) ? 1 : (next.plans[0]?.from ?? 1);
   }
 
@@ -316,27 +365,34 @@ function PlanList({
       <summary>
         읽은 도면 (평면도 {project.plans.length}개, 벽체일람표{' '}
         {project.rows.length}줄, 기둥일람표 {project.columns.length}칸, 보일람표{' '}
-        {project.beams.length}개)
+        {project.beams.length}개, 기초일람표 {project.bases.length}칸)
       </summary>
-      {project.plans.map((plan) => (
-        <label className="w3field" key={plan.id}>
-          <span>{plan.title}</span>
-          <input
-            defaultValue={floorRange(plan.from, plan.to)}
-            key={floorRange(plan.from, plan.to)}
-            aria-label={`${plan.title} 층`}
-            onBlur={(e) => {
-              const floors = parseFloors(e.target.value);
+      {project.plans.map((plan) =>
+        isBaseFloor(plan.from) ? (
+          <p className="w3field" key={plan.id}>
+            <span>{plan.title}</span>
+            {floorName(plan.from)}
+          </p>
+        ) : (
+          <label className="w3field" key={plan.id}>
+            <span>{plan.title}</span>
+            <input
+              defaultValue={floorRange(plan.from, plan.to)}
+              key={floorRange(plan.from, plan.to)}
+              aria-label={`${plan.title} 층`}
+              onBlur={(e) => {
+                const floors = parseFloors(e.target.value);
 
-              if (floors) {
-                onFloors(plan.id, ...floors);
-              } else {
-                e.target.value = floorRange(plan.from, plan.to);
-              }
-            }}
-          />
-        </label>
-      ))}
+                if (floors) {
+                  onFloors(plan.id, ...floors);
+                } else {
+                  e.target.value = floorRange(plan.from, plan.to);
+                }
+              }}
+            />
+          </label>
+        ),
+      )}
       <p className="foot">
         층을 잘못 읽었으면 칸을 눌러 고치세요. 예: B1, 3, 4~19
       </p>
@@ -368,9 +424,26 @@ export function Wall3d() {
         walls: [],
         columns: [],
         beams: [],
+        bases: [],
         missing: [],
         unknownColumns: [],
         unknownBeams: [],
+        unknownBases: [],
+      };
+    }
+
+    if (plan.floorplan.base) {
+      const found = findBases(plan.floorplan, project.bases);
+
+      return {
+        walls: [],
+        columns: [],
+        beams: [],
+        bases: placeBases(found.bases, project.bases, found.mats),
+        missing: found.missing,
+        unknownColumns: [],
+        unknownBeams: [],
+        unknownBases: found.unknown,
       };
     }
 
@@ -401,19 +474,51 @@ export function Wall3d() {
         project.beams,
         merged.walls.length + pillars.columns.length,
       ),
+      bases: [],
       missing: [...merged.missing, ...pillars.missing, ...girders.missing],
       unknownColumns: pillars.unknown,
       unknownBeams: project.beams.length ? girders.unknown : [],
+      unknownBases: [],
     };
-  }, [plan, rows, project.columns, project.beams, floor]);
-  const { walls, columns, beams, missing, unknownColumns, unknownBeams } =
-    placed;
+  }, [plan, rows, project.columns, project.beams, project.bases, floor]);
+  const {
+    walls,
+    columns,
+    beams,
+    bases,
+    missing,
+    unknownColumns,
+    unknownBeams,
+    unknownBases,
+  } = placed;
 
   // 고른 종류가 없는 층에서는 모두 보여 준다
-  const showing =
-    (mode === 'column' && !columns.length) || (mode === 'beam' && !beams.length)
-      ? 'all'
-      : mode;
+  const groups = [
+    { kind: 'column', label: '기둥', list: columns },
+    { kind: 'beam', label: '보', list: beams },
+    {
+      kind: 'pad',
+      label: '독립기초',
+      list: bases.filter((b) => b.kind === 'pad'),
+    },
+    {
+      kind: 'strip',
+      label: '줄기초',
+      list: bases.filter((b) => b.kind === 'strip'),
+    },
+    {
+      kind: 'mat',
+      label: '매트',
+      list: bases.filter((b) => b.kind === 'mat' || b.kind === 'inner'),
+    },
+  ] as const;
+  const modes: [string, string][] = [
+    ...(walls.length ? ([['wall', '벽체만']] as [string, string][]) : []),
+    ...groups
+      .filter(({ list }) => list.length)
+      .map(({ kind, label }): [string, string] => [kind, `${label}만`]),
+  ];
+  const showing = modes.some(([kind]) => kind === mode) ? mode : 'all';
   const shows = (kind: Kind) => showing === 'all' || showing === kind;
   const view = useMemo(() => {
     const pick = <T,>(kind: Kind, list: T[]) =>
@@ -423,8 +528,12 @@ export function Wall3d() {
       walls: pick('wall', walls),
       columns: pick('column', columns),
       beams: pick('beam', beams),
+      bases: bases.filter(
+        ({ kind }) =>
+          showing === 'all' || showing === (kind === 'inner' ? 'mat' : kind),
+      ),
     };
-  }, [showing, walls, columns, beams]);
+  }, [showing, walls, columns, beams, bases]);
 
   const [shown, setShown] = useState(walls);
 
@@ -437,14 +546,17 @@ export function Wall3d() {
   const wall = walls[picked];
   const column = columns.find((c) => c.id === picked);
   const beam = beams.find((b) => b.id === picked);
+  const base = bases.find((b) => b.id === picked);
   const memberOf = (id: number) =>
-    walls[id] ?? [...columns, ...beams].find((m) => m.id === id);
+    walls[id] ?? [...columns, ...beams, ...bases].find((m) => m.id === id);
   const kindOf = (id: number): Kind => {
     if (id < walls.length) {
       return 'wall';
     }
 
-    return beams.some((b) => b.id === id) ? 'beam' : 'column';
+    return (
+      groups.find(({ list }) => list.some((m) => m.id === id))?.kind ?? 'column'
+    );
   };
   let soloName = '이 벽만 보기';
 
@@ -452,6 +564,8 @@ export function Wall3d() {
     soloName = '이 기둥만 보기';
   } else if (beam) {
     soloName = '이 보만 보기';
+  } else if (bases.length) {
+    soloName = '이 기초만 보기';
   }
 
   if (many) {
@@ -484,6 +598,7 @@ export function Wall3d() {
             ...saved,
             columns: saved.columns ?? [],
             beams: saved.beams ?? [],
+            bases: saved.bases ?? [],
             params: { ...defaults, ...saved.params },
           });
         }
@@ -543,7 +658,8 @@ export function Wall3d() {
       read.plans.length ||
       read.rows.length ||
       read.columns.length ||
-      read.beams.length
+      read.beams.length ||
+      read.bases.length
     ) {
       update(merge(project, read));
     }
@@ -569,14 +685,14 @@ export function Wall3d() {
       Number(!a.mark) - Number(!b.mark) ||
       a.name.localeCompare(b.name, 'en', { numeric: true }),
   );
-  const groups = [
-    { kind: 'column', label: '기둥', list: columns },
-    { kind: 'beam', label: '보', list: beams },
-  ] as const;
   const wide = beams.filter((b) => Math.abs(b.row.width - b.width) > 15);
+  const wideBases = bases.filter(
+    (b) => b.kind === 'strip' && b.row && Math.abs(b.row.width - b.width) > 70,
+  );
+  const unmarked = bases.filter((b) => !b.marked);
   const set = (next: Partial<Params>) =>
     update({ ...project, params: { ...params, ...next } });
-  let summary = '구조평면도와 벽체·기둥·보일람표를 한꺼번에 넣어 주세요';
+  let summary = '구조평면도와 벽체·기둥·보·기초일람표를 한꺼번에 넣어 주세요';
 
   if (plan) {
     summary = rows.length
@@ -590,7 +706,26 @@ export function Wall3d() {
     if (beams.length) {
       summary += `, 보 ${beams.length}곳`;
     }
-  } else if (rows.length || project.columns.length || project.beams.length) {
+
+    if (plan.floorplan.base) {
+      const counts = groups
+        .filter(({ list }) => list.length)
+        .map(({ label, list }) => {
+          const inner = bases.filter((b) => b.kind === 'inner').length;
+          return label === '매트'
+            ? `매트 ${list.length - inner}곳(기둥 밑 보강 ${inner}곳)`
+            : `${label} ${list.length}곳`;
+        });
+      summary = project.bases.length
+        ? `${floorName(floor)} 배근: ${counts.join(', ') || '찾은 기초 없음'}`
+        : '기초 평면도를 읽었습니다. 기초일람표를 넣어 주세요';
+    }
+  } else if (
+    rows.length ||
+    project.columns.length ||
+    project.beams.length ||
+    project.bases.length
+  ) {
     summary = '일람표를 읽었습니다. 구조평면도를 넣어 주세요';
   }
 
@@ -673,7 +808,7 @@ export function Wall3d() {
                       ))}
                   </optgroup>
                 ))}
-              {shows('wall') && (
+              {shows('wall') && walls.length > 0 && (
                 <optgroup label="벽체">
                   {options.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -686,21 +821,12 @@ export function Wall3d() {
               )}
             </select>
           </label>
-          {columns.length + beams.length > 0 && (
+          {modes.length > 1 && (
             <Segments
               id="w3mode"
               label="표시할 부재"
               value={showing}
-              options={[
-                ['all', '모두'],
-                ['wall', '벽체만'],
-                ...groups
-                  .filter(({ list }) => list.length)
-                  .map(({ kind, label }): [string, string] => [
-                    kind,
-                    `${label}만`,
-                  ]),
-              ]}
+              options={[['all', '모두'], ...modes]}
               onSelect={(value) => {
                 const next = value as Mode;
                 setMode(next);
@@ -776,7 +902,9 @@ export function Wall3d() {
               <button
                 type="button"
                 aria-pressed={solo}
-                disabled={many ? !group.length : !wall && !column && !beam}
+                disabled={
+                  many ? !group.length : !wall && !column && !beam && !base
+                }
                 onClick={() => {
                   setChoice({ ...choice, solo: !solo });
 
@@ -850,6 +978,13 @@ export function Wall3d() {
               </div>
             )}
 
+            {base && (
+              <div className="group">
+                <h2 className="cap">{base.name}</h2>
+                <BaseInfo base={base} params={params} />
+              </div>
+            )}
+
             {beam && (
               <div className="group">
                 <h2 className="cap">{beam.name}</h2>
@@ -904,6 +1039,24 @@ export function Wall3d() {
                 step={5}
                 onChange={(beamCover) => set({ beamCover })}
               />
+              <NumberField
+                label="기초 바닥·옆면 피복두께 (mm)"
+                key={`f${params.baseCover}`}
+                value={params.baseCover}
+                min={20}
+                max={150}
+                step={5}
+                onChange={(baseCover) => set({ baseCover })}
+              />
+              <NumberField
+                label="기초 윗면 피복두께 (mm)"
+                key={`t${params.baseTop}`}
+                value={params.baseTop}
+                min={20}
+                max={150}
+                step={5}
+                onChange={(baseTop) => set({ baseTop })}
+              />
               <label className="w3field">
                 <span>벽체 배근 열 수</span>
                 <select
@@ -948,10 +1101,16 @@ export function Wall3d() {
             {(unknown.length > 0 ||
               unknownColumns.length > 0 ||
               unknownBeams.length > 0 ||
+              unknownBases.length > 0 ||
               wide.length > 0 ||
+              wideBases.length > 0 ||
+              unmarked.length > 0 ||
               missing.length > 0 ||
               doubtful.length > 0) &&
-              rows.length + project.columns.length + project.beams.length >
+              rows.length +
+                project.columns.length +
+                project.beams.length +
+                project.bases.length >
                 0 && (
                 <div className="group">
                   <h2 className="cap">확인할 부재</h2>
@@ -974,6 +1133,12 @@ export function Wall3d() {
                         <dd>{unknownBeams.join(', ')}</dd>
                       </div>
                     )}
+                    {unknownBases.length > 0 && (
+                      <div>
+                        <dt>기초일람표에 없음</dt>
+                        <dd>{unknownBases.join(', ')}</dd>
+                      </div>
+                    )}
                     {missing.length > 0 && (
                       <div>
                         <dt>윤곽 못 찾음</dt>
@@ -990,6 +1155,18 @@ export function Wall3d() {
                       <div>
                         <dt>보 폭 다름</dt>
                         <dd>{wide.map((b) => b.name).join(', ')}</dd>
+                      </div>
+                    )}
+                    {wideBases.length > 0 && (
+                      <div>
+                        <dt>줄기초 폭 다름</dt>
+                        <dd>{wideBases.map((b) => b.name).join(', ')}</dd>
+                      </div>
+                    )}
+                    {unmarked.length > 0 && (
+                      <div>
+                        <dt>도면에 부호 없음</dt>
+                        <dd>{unmarked.map((b) => b.name).join(', ')}</dd>
                       </div>
                     )}
                   </dl>
@@ -1054,6 +1231,18 @@ export function Wall3d() {
                 <li>
                   보일람표에 높이가 VAR로 적힌 보의 윗면 위치는 단면 그림의
                   비율로 어림한 값입니다.
+                </li>
+                <li>
+                  기초는 윗면을 바닥 높이에 맞춰 그 아래에 그립니다. 하부근은
+                  기둥에서 기초 끝까지 먼 쪽을, 줄기초는 벽 직각 방향을 가장
+                  아래에 놓고(6.1), 말뚝이 있으면 바닥에서 150mm 위에
+                  놓습니다(6.2). 윗면 피복 40mm는 1.5의 최솟값입니다.
+                </li>
+                <li>
+                  매트기초의 외곽은 평면도의 기초선을 따라 자동으로 찾습니다.
+                  매트 안의 네모는 부호가 없어도 크기가 같은 기둥 밑 보강 칸으로
+                  그립니다. 화살표로 범위를 적은 추가 하부근, 내수압 슬래브,
+                  집수정 보강, 부호 없는 기초는 표시하지 않습니다.
                 </li>
                 <li>
                   벽 수직근, 기둥 주근, 보 주근의 정착과 이음, 개구부 보강은

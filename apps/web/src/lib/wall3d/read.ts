@@ -1,14 +1,24 @@
+import { readBasePlans } from '~/lib/wall3d/base-plan';
+import { parseBases } from '~/lib/wall3d/base-schedule';
 import { parseBeams } from '~/lib/wall3d/beams';
 import { parseColumns } from '~/lib/wall3d/columns';
 import { readPlans } from '~/lib/wall3d/plan';
 import { parseSchedule } from '~/lib/wall3d/schedule';
-import type { BeamRow, ColumnRow, Plan, Row, Sheet } from '~/lib/wall3d/types';
+import type {
+  BaseRow,
+  BeamRow,
+  ColumnRow,
+  Plan,
+  Row,
+  Sheet,
+} from '~/lib/wall3d/types';
 
 export interface Reading {
   plans: Plan[];
   rows: Row[];
   columns: ColumnRow[];
   beams: BeamRow[];
+  bases: BaseRow[];
   /** 사용자에게 알릴 내용 */
   notes: string[];
 }
@@ -38,7 +48,7 @@ function readDwg(buffer: ArrayBuffer, name: string): Promise<Sheet> {
   });
 }
 
-/** 파일 종류와 내용을 보고 평면도와 벽체·기둥·보일람표를 스스로 구분해 읽는다 */
+/** 파일 종류와 내용을 보고 평면도와 벽체·기둥·보·기초일람표를 스스로 구분해 읽는다 */
 export async function readFiles(
   files: File[],
   progress: (text: string) => void,
@@ -48,6 +58,7 @@ export async function readFiles(
     rows: [],
     columns: [],
     beams: [],
+    bases: [],
     notes: [],
   };
 
@@ -67,12 +78,18 @@ export async function readFiles(
         const { rows, bad } = parseSchedule(sheet);
         const columns = parseColumns(sheet);
         const beams = parseBeams(sheet);
+        const bases = parseBases(sheet);
         const scheduled =
-          rows.length + columns.rows.length + beams.rows.length > 0;
-        const plans = readPlans(sheet, scheduled);
+          rows.length +
+            columns.rows.length +
+            beams.rows.length +
+            bases.rows.length >
+          0;
+        const plans = [...readPlans(sheet, scheduled), ...readBasePlans(sheet)];
         result.rows.push(...rows);
         result.columns.push(...columns.rows);
         result.beams.push(...beams.rows);
+        result.bases.push(...bases.rows);
         result.plans.push(...plans);
 
         if (bad.length) {
@@ -84,6 +101,12 @@ export async function readFiles(
         if (columns.bad.length) {
           result.notes.push(
             `${sheet.name}: 기둥일람표에서 읽지 못한 칸 ${columns.bad.length}개 (${columns.bad.slice(0, 3).join(', ')})`,
+          );
+        }
+
+        if (bases.bad.length) {
+          result.notes.push(
+            `${sheet.name}: 기초일람표에서 읽지 못한 칸 ${bases.bad.length}개 (${bases.bad.slice(0, 3).join(', ')})`,
           );
         }
 
@@ -103,7 +126,7 @@ export async function readFiles(
         if (!scheduled && !plans.length) {
           result.notes.push(
             sheet.labels.length
-              ? `${sheet.name}: 벽 부호나 벽체·기둥·보일람표를 찾지 못했습니다`
+              ? `${sheet.name}: 벽 부호나 벽체·기둥·보·기초일람표를 찾지 못했습니다`
               : `${sheet.name}: 글자가 없습니다. 스캔본이나 글자를 선으로 바꾼 PDF는 읽을 수 없습니다`,
           );
         }
