@@ -22,8 +22,19 @@ export function parseFloors(text: string): [number, number] | null {
   return a && b ? [Math.min(a, b), Math.max(a, b)] : null;
 }
 
-export const floorName = (floor: number) =>
-  floor < 0 ? `B${-floor}` : `${floor}F`;
+/** 기초 평면도의 층 번호. 여러 장이면 1씩 줄어든다 */
+export const BASE_FLOOR = -1000;
+
+export const isBaseFloor = (floor: number) => floor <= BASE_FLOOR;
+
+export function floorName(floor: number) {
+  if (isBaseFloor(floor)) {
+    const n = BASE_FLOOR - floor + 1;
+    return n > 1 ? `기초 ${n}` : '기초';
+  }
+
+  return floor < 0 ? `B${-floor}` : `${floor}F`;
+}
 
 export const floorRange = (from: number, to: number) =>
   from === to ? floorName(from) : `${floorName(from)}~${floorName(to)}`;

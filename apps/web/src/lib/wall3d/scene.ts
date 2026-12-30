@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import {
+  type BaseBars,
+  layoutBase,
+  type PlacedBase,
+} from '~/lib/wall3d/base-layout';
+import {
   type BeamLayout,
   layoutBeam,
   type PlacedBeam,
@@ -19,7 +24,7 @@ import {
   parseBar,
   type Placed,
 } from '~/lib/wall3d/layout';
-import type { Floorplan } from '~/lib/wall3d/types';
+import type { Floorplan, Point } from '~/lib/wall3d/types';
 
 // 벽과 철근의 3D 화면. 계산은 mm, 화면은 m 단위다
 
@@ -27,6 +32,7 @@ export interface View {
   walls: Placed[];
   columns: PlacedColumn[];
   beams: PlacedBeam[];
+  bases: PlacedBase[];
   params: Params;
   /** 정보를 보고 있는 부재 */
   selected: number;
@@ -47,7 +53,12 @@ type Colors = Record<
 const FONT = "'Pretendard Variable','Noto Sans KR','Malgun Gothic',sans-serif";
 
 const boundsOf = (
-  { walls, columns, beams }: Pick<View, 'walls' | 'columns' | 'beams'>,
+  {
+    walls,
+    columns,
+    beams,
+    bases,
+  }: Pick<View, 'walls' | 'columns' | 'beams' | 'bases'>,
   top: number,
 ) => {
   const bounds = new THREE.Box3();
@@ -68,6 +79,13 @@ const boundsOf = (
     const low = top && -w.row.drop - w.row.depth;
     bounds.expandByPoint(place(w, 0, 0, 0));
     bounds.expandByPoint(place(w, w.u1 - w.u0, low, 0));
+  }
+
+  for (const w of bases) {
+    for (const p of w.outline) {
+      bounds.expandByPoint(point(p, 0));
+      bounds.expandByPoint(point(p, top && -w.thickness));
+    }
   }
 
   return bounds;
@@ -98,6 +116,10 @@ const place = (wall: Frame, u: number, z: number, t: number) =>
   wall.axis === 'h'
     ? new THREE.Vector3((wall.u0 + u) / 1e3, z / 1e3, (wall.c + t) / 1e3)
     : new THREE.Vector3((wall.c + t) / 1e3, z / 1e3, (wall.u0 + u) / 1e3);
+
+/** 평면도 좌표와 높이로 놓는다 */
+const point = ([x, y]: Point, z: number) =>
+  new THREE.Vector3(x / 1e3, z / 1e3, y / 1e3);
 
 /** 꺾인 철근의 모서리를 둥글린다 */
 function rounded(path: [number, number][], d: number) {
@@ -232,11 +254,56 @@ function rods(list: Rod[], bold: number, color: THREE.Color) {
   return mesh;
 }
 
+/** 방향이 자유로운 곧은 철근: 양 끝과 지름 */
+type Stick = [THREE.Vector3, THREE.Vector3, number];
+
+function sticks(list: Stick[], bold: number, color: THREE.Color) {
+  const mesh = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
+    new THREE.MeshLambertMaterial({ color }),
+    list.length,
+  );
+  const matrix = new THREE.Matrix4();
+  const turn = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+
+  for (const [i, [a, b, d]] of list.entries()) {
+    const along = b.clone().sub(a);
+    const length = along.length();
+    const w = (d * bold) / 1e3;
+    turn.setFromUnitVectors(up, along.normalize());
+    matrix.compose(
+      a.clone().add(b).multiplyScalar(0.5),
+      turn,
+      new THREE.Vector3(w, length, w),
+    );
+    mesh.setMatrixAt(i, matrix);
+  }
+
+  mesh.frustumCulled = false;
+
+  return mesh;
+}
+
+/** 평면 윤곽을 아래로 두께만큼 늘린 덩어리 */
+function slabOf(outline: Point[], thickness: number) {
+  const shape = new THREE.Shape(
+    outline.map(([x, y]) => new THREE.Vector2(x / 1e3, -y / 1e3)),
+  );
+
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: thickness / 1e3,
+    bevelEnabled: false,
+  }).rotateX(-Math.PI / 2);
+}
+
 function floorMesh(plan: Floorplan, colors: Colors) {
   const floor = new THREE.Group();
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
 
-  for (const points of [plan.wall, plan.line]) {
+  const base = plan.base?.line ?? [];
+
+  for (const points of [plan.wall, plan.line, base]) {
     for (let i = 0; i < points.length; i += 2) {
       const [x = 0, y = 0] = [points[i], points[i + 1]];
       x0 = Math.min(x0, x);
@@ -281,7 +348,8 @@ function floorMesh(plan: Floorplan, colors: Colors) {
   };
 
   lines(plan.line, colors.sub, 0.6);
-  lines(plan.wall, colors.ink, 1);
+  lines(plan.wall, colors.ink, plan.base ? 0.4 : 1);
+  lines(base, colors.ink, 1);
 
   // 글자는 한 장의 글자판에 모아 그린다
   const size = 2048;
@@ -379,6 +447,22 @@ const level = (levels: number[], f: number) =>
 
 const TOUCH_ROTATE = 0.25;
 const TOUCH_PAN = 0.6;
+
+/** 추가 하부근은 기본 배근과 다른 색으로 그린다 */
+const colorOf = ({ side, extra }: BaseBars, c: Colors) => {
+  if (side === 'top') {
+    return c.h;
+  }
+
+  return extra ? c.u : c.v;
+};
+
+const pilesOf = ({ thickness }: PlacedBase, piles: Point[]) =>
+  piles.map((p): Stick => [
+    point(p, -thickness - 900),
+    point(p, -thickness + 100),
+    500,
+  ]);
 
 export function createScene(box: HTMLElement, onPick: (id: number) => void) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -663,14 +747,15 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
   /** 콘크리트 상자와 모서리 선. 눌러서 고를 수 있다 */
   const solid = (
     id: number,
-    size: [number, number, number],
+    size: [number, number, number] | THREE.BufferGeometry,
     at: THREE.Vector3,
     plain: number,
     c: Colors,
   ) => {
     const on = marked(id);
-    const [x, y, z] = size;
-    const geometry = new THREE.BoxGeometry(x / 1e3, y / 1e3, z / 1e3);
+    const geometry = Array.isArray(size)
+      ? new THREE.BoxGeometry(size[0] / 1e3, size[1] / 1e3, size[2] / 1e3)
+      : size;
     let opacity = 0;
 
     if (view?.concrete) {
@@ -782,6 +867,105 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     }
   };
 
+  /** 한 기초만 볼 때 방향마다 철근 규격을 적는다 */
+  const annotateBase = (base: PlacedBase, bars: BaseBars[], c: Colors) => {
+    for (const bar of bars) {
+      const [from, to] = bar.lines[Math.floor(bar.lines.length / 2)] ?? [];
+
+      if (from && to) {
+        const start = point(bar.along === 'width' ? to : from, bar.z);
+        const end = start.clone();
+        end.y = bar.side === 'top' ? 0.7 : -base.thickness / 1e3 - 0.35;
+
+        if (bar.along === 'length') {
+          end.y += bar.side === 'top' ? 0.45 : -0.35;
+        }
+
+        const color = colorOf(bar, c);
+        line([start, end], color);
+        label(
+          `${bar.side === 'top' ? '상부근' : '하부근'} ${bar.text}`,
+          color,
+          c.paper,
+          end,
+          [0.5, bar.side === 'top' ? 0 : 1],
+        );
+      }
+    }
+  };
+
+  const drawBases = (bases: PlacedBase[], c: Colors) => {
+    if (!view) {
+      return;
+    }
+
+    const { solo, chosen, selected, params, bold } = view;
+    const groups = new Map<THREE.Color, Stick[]>();
+    const piles: Stick[] = [];
+
+    for (const base of bases) {
+      if (solo && !chosen.includes(base.id)) {
+        continue;
+      }
+
+      const { thickness, kind } = base;
+      // 매트와 겹친 기둥 밑 네모를 먼저 누를 수 있게 조금 올린다
+      const lift = kind === 'inner' ? 5 : 0;
+      solid(
+        base.id,
+        slabOf(base.outline, thickness + lift),
+        new THREE.Vector3(0, -thickness / 1e3, 0),
+        kind === 'mat' ? 0.12 : 0.22,
+        c,
+      );
+      const bars = layoutBase(base, params);
+
+      for (const bar of bars) {
+        const color = colorOf(bar, c);
+        const list = groups.get(color) ?? [];
+        groups.set(color, list);
+
+        for (const [p, q] of bar.lines) {
+          list.push([point(p, bar.z), point(q, bar.z), bar.d]);
+
+          if (bar.hook) {
+            list.push(
+              [point(p, bar.z), point(p, bar.z + bar.hook), bar.d],
+              [point(q, bar.z), point(q, bar.z + bar.hook), bar.d],
+            );
+          }
+        }
+      }
+
+      // 말뚝은 머리 100mm가 묻힌 짧은 토막으로만 보인다. 매트 안 기둥 밑과 겹치면 한 번만 그린다
+      if (kind !== 'mat' || solo || !bases.some((b) => b.kind === 'inner')) {
+        piles.push(...pilesOf(base, base.piles));
+      } else {
+        piles.push(
+          ...pilesOf(
+            base,
+            base.piles.filter(
+              (p) =>
+                !bases.some((b) => b.kind === 'inner' && b.piles.includes(p)),
+            ),
+          ),
+        );
+      }
+
+      if (solo && base.id === selected) {
+        annotateBase(base, bars, c);
+      } else if (kind !== 'inner') {
+        tag(base, point([base.x, base.y], 350), c.ink);
+      }
+    }
+
+    root.add(sticks(piles, 1, c.sub));
+
+    for (const [color, list] of groups) {
+      root.add(sticks(list, bold, color));
+    }
+  };
+
   const build = () => {
     notes = [];
     boxes = [];
@@ -794,6 +978,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
       return;
     }
 
+    drawBases(view.bases, colors());
     const { walls, columns, beams, params, selected, chosen, solo, bold } =
       view;
     const clear = params.height - params.slab;
@@ -990,6 +1175,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
     const wall = view?.walls.find((w) => w.id === view?.selected);
     const column = view?.columns.find((w) => w.id === view?.selected);
     const beam = view?.beams.find((w) => w.id === view?.selected);
+    const base = view?.bases.find((w) => w.id === view?.selected);
     const height = view?.params.height ?? 2900;
     const direction = new THREE.Vector3(0.25, 0.85, 0.75);
     let center = new THREE.Vector3(0, 1, 0);
@@ -1002,6 +1188,7 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
           walls: view.walls.filter((w) => chosen.includes(w.id)),
           columns: view.columns.filter((w) => chosen.includes(w.id)),
           beams: view.beams.filter((w) => chosen.includes(w.id)),
+          bases: view.bases.filter((w) => chosen.includes(w.id)),
         },
         height,
       );
@@ -1039,9 +1226,24 @@ export function createScene(box: HTMLElement, onPick: (id: number) => void) {
           number,
         ]),
       );
+    } else if (!all && base && view) {
+      const bounds = boundsOf(
+        { walls: [], columns: [], beams: [], bases: [base] },
+        1,
+      );
+      bounds.getCenter(center);
+      radius = Math.max(
+        1.6,
+        bounds.getSize(new THREE.Vector3()).length() *
+          (box.clientWidth < 800 ? 0.55 : 0.42),
+      );
+      direction.set(0.4, 0.6, 1);
     } else if (
       view &&
-      view.walls.length + view.columns.length + view.beams.length
+      view.walls.length +
+        view.columns.length +
+        view.beams.length +
+        view.bases.length
     ) {
       const bounds = boundsOf(view, 0);
       bounds.getCenter(center);

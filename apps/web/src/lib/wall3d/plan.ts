@@ -54,11 +54,8 @@ function densest(values: number[]) {
   return { count: to - from, value: sorted[Math.floor((from + to) / 2)] ?? 0 };
 }
 
-/**
- * 치수 글자와 치수선 길이로 도면 단위 1당 mm를 구한다.
- * 치수선은 끝 기호만큼 일정하게 짧을 수 있어, 길이 대신 두 치수의 차이끼리 비교한다.
- */
-function measureScale({ segments, labels }: Sheet): number | undefined {
+/** 치수 글자와 그 글자가 가운데 놓인 치수선의 길이 */
+function dimensions({ segments, labels }: Sheet) {
   const pairs: [number, number][] = [];
   const lines = segments.filter(
     ([x0, y0, x1, y1]) =>
@@ -88,6 +85,35 @@ function measureScale({ segments, labels }: Sheet): number | undefined {
     }
   }
 
+  return pairs;
+}
+
+/** 기초 평면도처럼 짧은 치수가 겹쳐 적힌 도면은 기둥 간격 같은 긴 치수로만 축척을 구한다 */
+export function measureLong(sheet: Sheet): number | undefined {
+  const long = dimensions(sheet).filter((p) => p[0] >= 3000 && p[1] > 4);
+  const { count, value } = densest(long.map(([mm, n]) => mm / n));
+  const near = long
+    .filter(([mm, n]) => Math.abs(mm / n / value - 1) < 0.08)
+    .sort((a, b) => b[0] - a[0]);
+  const [best] = near;
+  const usual = near.find(([mm, n]) => Math.abs(mm / n / value - 1) < 0.005);
+
+  if (!best || !usual || count < 4) {
+    return;
+  }
+
+  // 치수선이 끝 기호만큼 일정하게 짧은 것은 두 치수의 차이로 없앤다
+  return best[0] > usual[0] * 2
+    ? (best[0] - usual[0]) / (best[1] - usual[1])
+    : value;
+}
+
+/**
+ * 치수 글자와 치수선 길이로 도면 단위 1당 mm를 구한다.
+ * 치수선은 끝 기호만큼 일정하게 짧을 수 있어, 길이 대신 두 치수의 차이끼리 비교한다.
+ */
+function measureScale(sheet: Sheet): number | undefined {
+  const pairs = dimensions(sheet);
   const slopes: number[] = [];
 
   for (const [i, [value, length]] of pairs.slice(0, 400).entries()) {
@@ -130,7 +156,7 @@ function clusters(marks: Label[], gap: number) {
   return groups;
 }
 
-function outlineLayers(segments: Segment[]) {
+export function outlineLayers(segments: Segment[]) {
   const names = [...new Set(segments.map((s) => s[4]))];
   const all = names.filter((n) => OUTLINE.test(n) && !SKIP.test(n));
   const own = all.filter((n) => !UNDERLAY.test(n));

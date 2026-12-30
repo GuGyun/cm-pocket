@@ -1,5 +1,11 @@
 import type { Params } from '~/lib/wall3d/layout';
-import type { BeamRow, ColumnRow, Plan, Row } from '~/lib/wall3d/types';
+import type {
+  BaseRow,
+  BeamRow,
+  ColumnRow,
+  Plan,
+  Row,
+} from '~/lib/wall3d/types';
 
 /** 읽어 둔 도면. 이 기기에만 저장하며 현장에서 다시 읽지 않고 연다 */
 export interface Project {
@@ -7,6 +13,7 @@ export interface Project {
   rows: Row[];
   columns: ColumnRow[];
   beams: BeamRow[];
+  bases: BaseRow[];
   floor: number;
   params: Params;
 }
@@ -40,10 +47,11 @@ async function run<T>(
   }
 }
 
-/** 예전에 저장한 도면에는 기둥·보 자료와 그 피복이 없다 */
-type Saved = Omit<Project, 'columns' | 'beams' | 'params'> & {
+/** 예전에 저장한 도면에는 기둥·보·기초 자료와 그 피복이 없다 */
+type Saved = Omit<Project, 'columns' | 'beams' | 'bases' | 'params'> & {
   columns?: ColumnRow[];
   beams?: BeamRow[];
+  bases?: BaseRow[];
   params: Partial<Params>;
 };
 

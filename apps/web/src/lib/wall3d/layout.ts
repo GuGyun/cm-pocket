@@ -11,6 +11,9 @@ export interface Params {
   cover: number;
   columnCover: number;
   beamCover: number;
+  /** 기초의 바닥·옆면 피복과 윗면 피복 */
+  baseCover: number;
+  baseTop: number;
   layers: 1 | 2;
   outer: 'h' | 'v';
 }
